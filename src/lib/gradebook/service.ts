@@ -7,12 +7,14 @@ import {
   gradebookStreams,
 } from "@/lib/db/schema";
 import { diffGradebooks } from "./diff";
+import { periodArchive } from "./periods";
 import { calculateGradebook, reportProjection } from "./projection";
 import {
   readHistoryHead,
   readHistoryRange,
   reconstructAt,
   reconstructRevision,
+  visitHistoryRange,
 } from "./reconstruct";
 import { type SyncResult, savedGradebookHead, syncGradebook } from "./sync";
 
@@ -69,6 +71,28 @@ export async function gradeHistoryWindow(
           head,
         );
         return { rows, nextBefore: first > 0 ? first : null };
+      },
+      { isolationLevel: "repeatable read", accessMode: "read only" },
+    ),
+  );
+}
+
+export async function savedGradePeriods(userId: string) {
+  return databaseRead(() =>
+    db.transaction(
+      async (tx) => {
+        const head = await readHistoryHead(tx, { userId });
+        if (!head) return [];
+        const archive = periodArchive();
+        await visitHistoryRange(
+          tx,
+          head.streamId,
+          archive.observe,
+          0,
+          undefined,
+          head,
+        );
+        return archive.list();
       },
       { isolationLevel: "repeatable read", accessMode: "read only" },
     ),

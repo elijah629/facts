@@ -17,6 +17,7 @@ import {
   gradeHistoryWindow,
   historicalGradebook,
   savedGradebook,
+  savedGradePeriods,
   syncStatus,
 } from "@/lib/gradebook/service";
 import { schoolGpas, sectionGradePoints } from "@/lib/grades";
@@ -487,6 +488,20 @@ export function createFactsMcpServer(userId: string): McpServer {
           calculated: historical.calculated,
         };
       }),
+  );
+
+  server.registerTool(
+    "get_grade_periods",
+    {
+      title: "Get saved grade periods",
+      description:
+        "List the latest saved FACTS course marks per school year and reporting term, without raw assignments. Observation dates are not official transcript dates. Periods the service never captured are not present. Use get_gradebook_at for individual revisions.",
+      inputSchema: z.object({}),
+      annotations: readOnly,
+      _meta: historySecurity,
+    },
+    async () =>
+      runTool(async () => ({ periods: await savedGradePeriods(userId) })),
   );
 
   server.registerTool(

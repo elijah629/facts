@@ -26,7 +26,43 @@ function verify(state: GradebookState, hash: string | null) {
     throw new Error("REVISION_INTEGRITY_CHECK_FAILED");
 }
 
-// Visit one state at a time. Callers retain only the requested window/projection.
+// A walker retains only the current state and the next inverse delta.
+export function historyWalker(format: HistoryFormat, head: HistoryHead | null) {
+  let current: GradebookState | undefined;
+  let inverse: GradebookDelta | null = null;
+  const reverse = format === "reverse-v1";
+  let sequence = reverse ? (head?.headSequence ?? -1) : 0;
+  return (row: RevisionRow): GradebookState => {
+    const initial = row.sequence === 0;
+    if (
+      row.sequence !== sequence ||
+      row.kind !== (initial ? "initial" : "delta") ||
+      (reverse && initial ? row.data !== null : row.data === null)
+    )
+      throw new Error("REVISION_CHAIN_INCOMPLETE");
+    if (reverse) {
+      if (!current) {
+        if (!head?.currentState || row.id !== head.headRevisionId)
+          throw new Error("REVISION_CHAIN_INCOMPLETE");
+        current = structuredClone(head.currentState);
+        verify(current, head.headStateHash);
+      } else {
+        if (!inverse) throw new Error("REVISION_CHAIN_INCOMPLETE");
+        current = applyGradebookDelta(current, inverse);
+      }
+      inverse = row.data as GradebookDelta | null;
+      sequence--;
+    } else {
+      current = current
+        ? applyGradebookDelta(current, row.data as GradebookDelta)
+        : structuredClone(row.data as GradebookState);
+      sequence++;
+    }
+    verify(current, row.stateHash);
+    return current;
+  };
+}
+
 // Rows must be ascending for forward storage and descending for reverse storage.
 export function walkHistory(
   rows: RevisionRow[],
@@ -35,49 +71,8 @@ export function walkHistory(
   visit: (row: RevisionRow, state: GradebookState) => void,
 ) {
   if (!rows.length) throw new Error("GRADEBOOK_HAS_NO_REVISIONS");
-  if (format === "forward-v1") {
-    let state: GradebookState | undefined;
-    let sequence = 0;
-    for (const row of rows) {
-      if (
-        row.sequence !== sequence++ ||
-        !row.data ||
-        row.kind !== (row.sequence === 0 ? "initial" : "delta")
-      )
-        throw new Error("REVISION_CHAIN_INCOMPLETE");
-      if (row.sequence === 0)
-        state = structuredClone(row.data as GradebookState);
-      else {
-        if (!state) throw new Error("REVISION_CHAIN_INCOMPLETE");
-        state = applyGradebookDelta(state, row.data as GradebookDelta);
-      }
-      verify(state, row.stateHash);
-      visit(row, state);
-    }
-    return;
-  }
-  if (
-    !head?.currentState ||
-    rows[0].sequence !== head.headSequence ||
-    rows[0].id !== head.headRevisionId
-  )
-    throw new Error("REVISION_CHAIN_INCOMPLETE");
-  let state = structuredClone(head.currentState);
-  verify(state, head.headStateHash);
-  let sequence = head.headSequence;
-  for (let index = 0; index < rows.length; index++) {
-    const row = rows[index];
-    if (
-      row.sequence !== sequence-- ||
-      row.kind !== (row.sequence === 0 ? "initial" : "delta") ||
-      (row.sequence === 0 ? row.data !== null : row.data === null)
-    )
-      throw new Error("REVISION_CHAIN_INCOMPLETE");
-    verify(state, row.stateHash);
-    visit(row, state);
-    if (index < rows.length - 1)
-      state = applyGradebookDelta(state, row.data as GradebookDelta);
-  }
+  const accept = historyWalker(format, head);
+  for (const row of rows) visit(row, accept(row));
 }
 
 // Produces a checked, lossless conversion while preserving revision identity.

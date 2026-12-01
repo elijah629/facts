@@ -6,7 +6,7 @@ import {
   gradebookRevisions,
   gradebookStreams,
 } from "@/lib/db/schema";
-import { type RevisionRow, walkHistory } from "./history-chain";
+import { historyWalker, type RevisionRow, walkHistory } from "./history-chain";
 import { unpackGradebook } from "./packed";
 import type { GradebookDelta, GradebookState } from "./types";
 
@@ -64,48 +64,83 @@ export async function readHistoryRange(
   to?: number,
   knownHead?: Awaited<ReturnType<typeof readHistoryHead>>,
 ) {
-  const head = knownHead ?? (await readHistoryHead(tx, { streamId }));
-  if (!head || head.headSequence < 0) return [];
-  const upper = Math.min(to ?? head.headSequence, head.headSequence);
-  if (from > upper) return [];
-  const reverse = head.storageFormat === "reverse-v1";
-  const rows = await tx
-    .select({
-      id: gradebookRevisions.id,
-      sequence: gradebookRevisions.sequence,
-      kind: gradebookRevisions.kind,
-      data: gradebookRevisions.data,
-      packedDelta: gradebookRevisions.packedDelta,
-      windowStartedAt: gradebookRevisions.windowStartedAt,
-      observedAt: gradebookRevisions.observedAt,
-      stateHash: gradebookRevisions.stateHash,
-      sourceEmailReceivedAt: gradebookRevisions.sourceEmailReceivedAt,
-    })
-    .from(gradebookRevisions)
-    .where(
-      and(
-        eq(gradebookRevisions.streamId, streamId),
-        reverse ? gte(gradebookRevisions.sequence, from) : undefined,
-        lte(gradebookRevisions.sequence, reverse ? head.headSequence : upper),
-      ),
-    )
-    .orderBy(
-      reverse
-        ? desc(gradebookRevisions.sequence)
-        : asc(gradebookRevisions.sequence),
-    );
   const result: Array<RevisionRow & { state: GradebookState }> = [];
-  const decoded = rows.map(({ packedDelta, ...row }) => ({
-    ...row,
-    data: packedDelta ? unpackGradebook<GradebookDelta>(packedDelta) : row.data,
-  }));
-  walkHistory(decoded, head.storageFormat, head, (row, state) => {
-    if (row.sequence >= from && row.sequence <= upper)
+  await visitHistoryRange(
+    tx,
+    streamId,
+    (row, state) => {
       result.push({ ...row, state });
-  });
-  if (result.length !== upper - from + 1)
-    throw new Error("REVISION_CHAIN_INCOMPLETE");
+    },
+    from,
+    to,
+    knownHead,
+  );
   return result.sort((a, b) => a.sequence - b.sequence);
+}
+
+export async function visitHistoryRange(
+  tx: HistoryTransaction,
+  streamId: string,
+  visit: (row: RevisionRow, state: GradebookState) => void,
+  from = 0,
+  to?: number,
+  knownHead?: Awaited<ReturnType<typeof readHistoryHead>>,
+) {
+  const head = knownHead ?? (await readHistoryHead(tx, { streamId }));
+  if (!head || head.headSequence < 0) return;
+  const upper = Math.min(to ?? head.headSequence, head.headSequence);
+  if (from > upper) return;
+  const reverse = head.storageFormat === "reverse-v1";
+  const accept = historyWalker(head.storageFormat, head);
+  // Bound query and decode memory, even as the number of observations grows.
+  const batchSize = 64;
+  const last = reverse ? from : upper;
+  let cursor = reverse ? head.headSequence : 0;
+  let count = 0;
+  while (reverse ? cursor >= last : cursor <= last) {
+    const rows = await tx
+      .select({
+        id: gradebookRevisions.id,
+        sequence: gradebookRevisions.sequence,
+        kind: gradebookRevisions.kind,
+        data: gradebookRevisions.data,
+        packedDelta: gradebookRevisions.packedDelta,
+        windowStartedAt: gradebookRevisions.windowStartedAt,
+        observedAt: gradebookRevisions.observedAt,
+        stateHash: gradebookRevisions.stateHash,
+        sourceEmailReceivedAt: gradebookRevisions.sourceEmailReceivedAt,
+      })
+      .from(gradebookRevisions)
+      .where(
+        and(
+          eq(gradebookRevisions.streamId, streamId),
+          gte(gradebookRevisions.sequence, reverse ? last : cursor),
+          lte(gradebookRevisions.sequence, reverse ? cursor : last),
+        ),
+      )
+      .orderBy(
+        reverse
+          ? desc(gradebookRevisions.sequence)
+          : asc(gradebookRevisions.sequence),
+      )
+      .limit(batchSize);
+    if (!rows.length) throw new Error("REVISION_CHAIN_INCOMPLETE");
+    for (const { packedDelta, ...stored } of rows) {
+      const row = {
+        ...stored,
+        data: packedDelta
+          ? unpackGradebook<GradebookDelta>(packedDelta)
+          : stored.data,
+      };
+      const state = accept(row);
+      if (row.sequence >= from && row.sequence <= upper) {
+        count++;
+        visit(row, state);
+      }
+    }
+    cursor = rows[rows.length - 1].sequence + (reverse ? -1 : 1);
+  }
+  if (count !== upper - from + 1) throw new Error("REVISION_CHAIN_INCOMPLETE");
 }
 
 export async function reconstructRevision(

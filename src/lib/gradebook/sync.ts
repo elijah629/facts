@@ -19,12 +19,10 @@ import { applyGradebookDelta } from "./apply-delta";
 import { canonicalizeReport } from "./canonicalize";
 import { diffGradebooks } from "./diff";
 import { hashGradebook } from "./hash";
-import { packGradebook, unpackGradebook } from "./packed";
-import { readHistoryRange } from "./reconstruct";
+import { unpackGradebook } from "./packed";
+import { appendGradebookRevision } from "./revision-write";
 import { schoolRankProjection } from "./school-rank-projection";
 import type { GradebookDelta, GradebookState } from "./types";
-
-const DAY = 24 * 60 * 60 * 1_000;
 
 export interface SyncResult {
   streamId: string;
@@ -325,68 +323,18 @@ async function performSync(
         .select({ format: gradebookStreams.storageFormat })
         .from(gradebookStreams)
         .where(eq(gradebookStreams.id, head.streamId));
-      const reverse = stream.format === "reverse-v1";
-      const [dailyHead] =
-        locked.revisionId && locked.state
-          ? await tx
-              .select({
-                startedAt: gradebookRevisions.windowStartedAt,
-                data: gradebookRevisions.data,
-                packedDelta: gradebookRevisions.packedDelta,
-              })
-              .from(gradebookRevisions)
-              .where(eq(gradebookRevisions.id, locked.revisionId))
-          : [];
-      const replace =
-        dailyHead?.startedAt != null &&
-        observedAt.getTime() - dailyHead.startedAt.getTime() < DAY;
-      let base = locked.state;
-      if (replace && base && dailyHead) {
-        if (reverse) {
-          const inverse = dailyHead.packedDelta
-            ? unpackGradebook<GradebookDelta>(dailyHead.packedDelta)
-            : (dailyHead.data as GradebookDelta | null);
-          if (!inverse) throw new Error("REVISION_CHAIN_INCOMPLETE");
-          base = applyGradebookDelta(base, inverse);
-        } else {
-          const [baseline] = await readHistoryRange(
-            tx,
-            head.streamId,
-            locked.sequence - 1,
-            locked.sequence - 1,
-          );
-          if (!baseline) throw new Error("REVISION_CHAIN_INCOMPLETE");
-          base = baseline.state;
-        }
-      }
-      const delta = base ? diffGradebooks(base, lockedNext) : null;
-      const packedDelta =
-        delta && base
-          ? packGradebook(reverse ? diffGradebooks(lockedNext, base) : delta)
-          : null;
-      const sequence = replace ? locked.sequence : locked.sequence + 1;
-      let revisionId = locked.revisionId;
-
-      if (replace && revisionId) {
-        await tx
-          .update(gradebookRevisions)
-          .set({ ...revisionFields, data: null, packedDelta })
-          .where(eq(gradebookRevisions.id, revisionId));
-      } else {
-        const [revision] = await tx
-          .insert(gradebookRevisions)
-          .values({
-            ...revisionFields,
-            streamId: head.streamId,
-            sequence,
-            kind: delta ? "delta" : "initial",
-            data: !delta && !reverse ? lockedNext : null,
-            packedDelta,
-            windowStartedAt: delta ? observedAt : null,
-          })
-          .returning({ id: gradebookRevisions.id });
-        revisionId = revision.id;
-      }
+      const base = locked.state;
+      const { revisionId, sequence, delta } = await appendGradebookRevision(
+        tx,
+        {
+          format: stream.format,
+          streamId: head.streamId,
+          previousSequence: locked.sequence,
+          previousState: base,
+          state: lockedNext,
+          ...revisionFields,
+        },
+      );
 
       await tx
         .update(gradebookHeads)

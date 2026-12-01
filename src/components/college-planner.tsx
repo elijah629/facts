@@ -38,6 +38,12 @@ import {
   observedCourses,
 } from "@/lib/admissions/courses";
 import { type AdmissionRow, admissionsGpas, marks } from "@/lib/admissions/gpa";
+import {
+  benchmarkPosition,
+  ucBenchmarks,
+  ucBenchmarkYear,
+} from "@/lib/admissions/uc-benchmarks";
+import type { GradePeriod } from "@/lib/gradebook/periods";
 import { classGrade, GPA_WEIGHTS, letterGrade, schoolGpas } from "@/lib/grades";
 import { useReport } from "@/lib/report/store";
 
@@ -96,8 +102,25 @@ export function CollegePlanner() {
   const [nonresident, setNonresident] = useState(false);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
+  const [periods, setPeriods] = useState<GradePeriod[] | null>(null);
+  const [selectedPeriod, setSelectedPeriod] = useState("");
+  const [archiveState, setArchiveState] = useState<
+    "idle" | "loading" | "error"
+  >("idle");
+  const archivePeriod = periods?.find(
+    (period) => period.revisionId === selectedPeriod,
+  );
 
   const result = admissionsGpas(rows, includeProgress);
+  const baseline = admissionsGpas(rows);
+  const ucComparison = nonresident ? baseline.ucNonresident : baseline.uc;
+  const availableYears = [
+    ...new Set([
+      ...academicYears,
+      ...(periods ?? []).map((period) => period.year),
+      ...(report ? [report.yearRange.min] : []),
+    ]),
+  ].sort((a, b) => b - a);
   const school = schoolGpas(report?.classes ?? []);
   const courses =
     report?.classes.map((cls) => matchCourse(cls.fullName, cls.displayName)) ??
@@ -147,17 +170,47 @@ export function CollegePlanner() {
       ]);
   }
 
-  function importReport() {
-    if (!report || !level) return;
-    const imports = report.classes.map((cls): AdmissionRow => {
-      const mapped = matchCourse(cls.fullName, cls.displayName);
-      const percent = classGrade(cls);
-      const letter = Number.isFinite(percent) ? letterGrade(percent)[0] : "";
-      const mark = marks.find((value) => value === letter) ?? "";
+  async function loadArchive() {
+    setArchiveState("loading");
+    try {
+      const response = await fetch("/api/grades/periods", {
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error("Could not load archive");
+      const { periods: saved }: { periods: GradePeriod[] } =
+        await response.json();
+      setPeriods(saved);
+      setSelectedPeriod((value) =>
+        saved.some((period) => period.revisionId === value)
+          ? value
+          : (saved[0]?.revisionId ?? ""),
+      );
+      setArchiveState("idle");
+    } catch {
+      setArchiveState("error");
+    }
+  }
+
+  function importReport(period?: GradePeriod) {
+    const sourceYear = period?.year ?? report?.yearRange.min;
+    if (sourceYear == null || !level || (!period && !report)) return;
+    const classes =
+      period?.classes ??
+      (report?.classes ?? []).map((cls) => {
+        const percent = classGrade(cls);
+        return {
+          fullName: cls.fullName,
+          name: cls.displayName,
+          letter: Number.isFinite(percent) ? letterGrade(percent) : null,
+        };
+      });
+    const imports = classes.map((cls): AdmissionRow => {
+      const mapped = matchCourse(cls.fullName, cls.name);
+      const mark = marks.find((value) => value === cls.letter?.[0]) ?? "";
       return {
         ...blankRow,
         ...mapped,
-        year: report.yearRange.min,
+        year: sourceYear,
         id: crypto.randomUUID(),
         mark,
         progress: true,
@@ -321,6 +374,155 @@ export function CollegePlanner() {
         </details>
       </section>
 
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-xl">FACTS grade archive</CardTitle>
+          <CardDescription>
+            View the latest saved observation for each reporting period and
+            school year. Labels come from FACTS. A quarter grade is not a
+            transcript grade; periods FACTS never sent cannot be reconstructed
+            here.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <Button
+            variant="outline"
+            disabled={!authenticated || archiveState === "loading"}
+            onClick={loadArchive}
+          >
+            {archiveState === "loading"
+              ? "Loading archive…"
+              : periods
+                ? "Refresh archive"
+                : "Load saved periods"}
+          </Button>
+          {archiveState === "error" && (
+            <p role="alert">Could not load the archive. Try again.</p>
+          )}
+          {periods?.length === 0 && <p>No saved reporting periods yet.</p>}
+          {periods && periods.length > 0 && archivePeriod && (
+            <>
+              <Label htmlFor="grade-period">
+                School year and reporting period
+              </Label>
+              <select
+                id="grade-period"
+                className={selectStyle}
+                value={selectedPeriod}
+                onChange={(event) => setSelectedPeriod(event.target.value)}
+              >
+                {periods.map((period) => (
+                  <option key={period.revisionId} value={period.revisionId}>
+                    {period.year}–{String(period.endYear).slice(-2)} ·{" "}
+                    {period.term}
+                  </option>
+                ))}
+              </select>
+              <p className="text-sm text-muted-foreground">
+                Last observed{" "}
+                {new Date(archivePeriod.observedAt).toLocaleDateString()} ·{" "}
+                <a
+                  className="underline underline-offset-4"
+                  href={`/history?revision=${archivePeriod.revisionId}`}
+                >
+                  Open saved revision
+                </a>
+              </p>
+              <ul className="grid gap-2 text-sm sm:grid-cols-2">
+                {archivePeriod.classes.map((course) => (
+                  <li
+                    key={course.id}
+                    className="flex justify-between gap-2 rounded-md border px-3 py-2"
+                  >
+                    <span>{course.name}</span>
+                    <strong>{course.letter ?? "—"}</strong>
+                  </li>
+                ))}
+              </ul>
+              <Button
+                variant="secondary"
+                disabled={!level}
+                onClick={() => importReport(archivePeriod)}
+              >
+                Use as a projection
+              </Button>
+              <p className="text-xs text-muted-foreground">
+                Select a grade level and target semester below before importing.
+                Imported marks stay projections unless you verify and mark them
+                as transcript grades.
+              </p>
+            </>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-xl">UC campus comparison</CardTitle>
+          <CardDescription>
+            Fall {ucBenchmarkYear} first-year admits, preliminary as of June{" "}
+            {ucBenchmarkYear}. These are campus-wide results, not your admission
+            odds or mechanical engineering cutoffs.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-sm">
+            {ucComparison.value === null
+              ? "Enter verified semester grades below to compare your UC GPA. Projections are excluded."
+              : `Your capped UC GPA from ${ucComparison.semesters} entered A–G marks: ${score(ucComparison.value, true)}. This reflects only the grades entered.`}
+          </p>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Campus</TableHead>
+                <TableHead>Middle 50% GPA</TableHead>
+                <TableHead>Admit rate</TableHead>
+                <TableHead>Comparison</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {ucBenchmarks.map((campus) => (
+                <TableRow key={campus.slug}>
+                  <TableCell>
+                    <a
+                      className="underline underline-offset-4"
+                      href={`https://admission.universityofcalifornia.edu/campuses-majors/${campus.slug}/first-year-admit-data.html`}
+                    >
+                      {campus.name}
+                    </a>
+                  </TableCell>
+                  <TableCell>
+                    {campus.low.toFixed(2)}–{campus.high.toFixed(2)}
+                  </TableCell>
+                  <TableCell>{campus.rate.toFixed(1)}%</TableCell>
+                  <TableCell>
+                    {benchmarkPosition(
+                      ucComparison.value,
+                      campus.low,
+                      campus.high,
+                    )}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+          <div className="flex flex-wrap gap-3 text-sm">
+            <a
+              className="underline underline-offset-4"
+              href="https://www.universityofcalifornia.edu/about-uc/information-center/freshman-admission-discipline"
+            >
+              UC admissions by discipline
+            </a>
+            <a
+              className="underline underline-offset-4"
+              href="https://www.universityofcalifornia.edu/about-uc/information-center/admissions-source-school"
+            >
+              UC admissions by high school
+            </a>
+          </div>
+        </CardContent>
+      </Card>
+
       <Card id="transcript" className="scroll-mt-4">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-xl">
@@ -343,7 +545,7 @@ export function CollegePlanner() {
                 value={year}
                 onChange={(e) => setYear(Number(e.target.value))}
               >
-                {academicYears.map((value) => (
+                {availableYears.map((value) => (
                   <option value={value} key={value}>
                     {formatYear(value)}
                   </option>
@@ -426,7 +628,7 @@ export function CollegePlanner() {
             <Button
               variant="secondary"
               disabled={!report || !level}
-              onClick={importReport}
+              onClick={() => importReport()}
             >
               Preview current FACTS grades
             </Button>
@@ -713,7 +915,7 @@ export function CollegePlanner() {
               value={catalogYear}
               onChange={(e) => setCatalogYear(Number(e.target.value))}
             >
-              {academicYears.map((value) => (
+              {availableYears.map((value) => (
                 <option key={value} value={value}>
                   {formatYear(value)}
                 </option>

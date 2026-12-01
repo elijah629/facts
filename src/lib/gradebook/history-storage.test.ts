@@ -268,3 +268,78 @@ describe("history storage and authenticated timeline queries", () => {
     );
   });
 });
+
+test("same-day changes and term/year transitions append in both storage formats", async () => {
+  const { appendGradebookRevision } = await import("./revision-write");
+  const { visitHistoryRange } = await import("./reconstruct");
+  const { periodArchive } = await import("./periods");
+  for (const format of ["forward-v1", "reverse-v1"] as const) {
+    await transaction(async (tx) => {
+      const owner = `archive-${format}`;
+      await tx.insert(schema.user).values({
+        id: owner,
+        name: "Archive test",
+        email: `${owner}@example.test`,
+      });
+      const [stream] = await tx
+        .insert(schema.gradebookStreams)
+        .values({
+          userId: owner,
+          storageFormat: format,
+        })
+        .returning();
+      await tx.insert(schema.gradebookHeads).values({ streamId: stream.id });
+      const revisions = [];
+      let previous: ReturnType<typeof state> | null = null;
+      for (let i = 0; i < 67; i++) {
+        const current = state();
+        current.term = i < 64 ? "Q4" : i === 64 ? "S2" : i === 65 ? "Q1" : "Q2";
+        current.yearRange =
+          i < 65 ? { min: 2025, max: 2026 } : { min: 2026, max: 2027 };
+        current.classes.chemistry.assignments.a1.earned = String(i);
+        const stateHash = hashGradebook(current);
+        const saved = await appendGradebookRevision(tx, {
+          format,
+          streamId: stream.id,
+          previousSequence: i - 1,
+          previousState: previous,
+          state: current,
+          stateHash,
+          observedAt: new Date(1788480000000 + i * 1000),
+          sourceMessageId: null,
+          sourceEmailReceivedAt: null,
+        });
+        await tx
+          .update(schema.gradebookHeads)
+          .set({
+            headRevisionId: saved.revisionId,
+            headSequence: saved.sequence,
+            headStateHash: stateHash,
+            currentState: current,
+          })
+          .where(eq(schema.gradebookHeads.streamId, stream.id));
+        revisions.push(saved.revisionId);
+        previous = current;
+      }
+      const restored = await readHistoryRange(tx, stream.id);
+      expect(restored.map((row) => row.id)).toEqual(revisions);
+      expect(
+        restored.map(
+          (row) => row.state.classes.chemistry.assignments.a1.earned,
+        ),
+      ).toEqual(Array.from({ length: 67 }, (_, i) => String(i)));
+      const periods = periodArchive();
+      await visitHistoryRange(tx, stream.id, periods.observe);
+      expect(
+        periods
+          .list()
+          .map(({ year, term, sequence }) => [year, term, sequence]),
+      ).toEqual([
+        [2026, "Q2", 66],
+        [2026, "Q1", 65],
+        [2025, "S2", 64],
+        [2025, "Q4", 63],
+      ]);
+    });
+  }
+});

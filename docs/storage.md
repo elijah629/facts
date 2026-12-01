@@ -105,15 +105,36 @@ real SQL migrations, check rollback/restart, compare all reconstructed versions,
 exercise pagination/direct links/ownership, and confirm that a latest read does
 not depend on older payloads. No live database is mutated by these tests.
 
-## Daily revisions
+## Legacy daily revisions
 
 Migration `0002_daily_gradebook_history` adds two nullable columns. It preserves
-all saved revisions and payloads. Each new changed report starts a 24-hour
-window or replaces the open window's revision. Replacement preserves the
-revision ID and records the latest observation time. New delta payloads use
+all saved revisions and payloads. The former writer started a 24-hour
+window or replaced the open window's revision. Replacement preserved the
+revision ID and recorded the latest observation time. Delta payloads use
 a versioned Brotli encoding in `bytea`. For reverse streams the existing head
 delta supplies the baseline, so merging requires no additional stored snapshot.
 
 Use a build that supports packed deltas for rollback. If an older build is
 required, stop writers and unpack the affected deltas into their legacy
 JSONB columns before routing traffic to that build.
+
+## Append-only observations and reporting periods
+
+Every changed report now appends a revision, including multiple changes in the
+same day or across a quarter, semester, or school-year boundary. Unchanged
+reports still update freshness without adding storage. Forward and reverse
+delta formats, compression, existing revision IDs, hashes, and timestamps are
+unchanged. The former 24-hour window column is retained for compatibility but
+is not written by the new sync path. No migration or backfill rewrites the
+existing chain. Reports never fetched, or already coalesced by older releases,
+cannot be recovered from that chain.
+
+`GET /api/grades/periods` is private and uses the signed-in user's own stream.
+The OAuth-protected MCP tool `get_grade_periods` provides the same view. Both
+walk indexed revisions in bounded batches and return the latest observed
+course marks per exact school year and FACTS term. Older observations remain
+available through History. This is an observation archive, not a transcript:
+available terms depend on what FACTS provides. The college comparison uses
+verified semester grades separately, not quarter grades or inferred finals.
+Public UC campus benchmarks are checked in with their source and cohort year;
+no private transcript data is sent to UC.
