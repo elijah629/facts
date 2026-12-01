@@ -81,7 +81,7 @@ export async function readHistoryRange(
 export async function visitHistoryRange(
   tx: HistoryTransaction,
   streamId: string,
-  visit: (row: RevisionRow, state: GradebookState) => void,
+  visit: (row: RevisionRow, state: GradebookState) => void | Promise<void>,
   from = 0,
   to?: number,
   knownHead?: Awaited<ReturnType<typeof readHistoryHead>>,
@@ -135,7 +135,8 @@ export async function visitHistoryRange(
       const state = accept(row);
       if (row.sequence >= from && row.sequence <= upper) {
         count++;
-        visit(row, state);
+        const result = visit(row, state);
+        if (result) await result;
       }
     }
     cursor = rows[rows.length - 1].sequence + (reverse ? -1 : 1);

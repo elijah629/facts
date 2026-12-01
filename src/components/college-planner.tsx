@@ -378,7 +378,7 @@ export function CollegePlanner() {
         <CardHeader>
           <CardTitle className="text-xl">FACTS grade archive</CardTitle>
           <CardDescription>
-            View the latest saved observation for each reporting period and
+            View saved observations and closeouts for each reporting period and
             school year. Labels come from FACTS. A quarter grade is not a
             transcript grade; periods FACTS never sent cannot be reconstructed
             here.
@@ -428,6 +428,30 @@ export function CollegePlanner() {
                   Open saved revision
                 </a>
               </p>
+              {archivePeriod.closeout && (
+                <details className="rounded-md border px-3 py-2">
+                  <summary className="cursor-pointer text-sm font-medium">
+                    Period closeout
+                  </summary>
+                  <p className="my-2 text-xs text-muted-foreground">
+                    Last grades observed before FACTS switched periods. This is
+                    not a certified transcript.{" "}
+                    <a
+                      className="underline underline-offset-4"
+                      href={`/history?revision=${archivePeriod.closeout.revisionId}`}
+                    >
+                      Open closeout revision
+                    </a>
+                  </p>
+                  <ul className="grid gap-1 text-sm sm:grid-cols-2">
+                    {archivePeriod.closeout.classes.map((course) => (
+                      <li key={course.id}>
+                        {course.name}: <strong>{course.letter ?? "—"}</strong>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
               <ul className="grid gap-2 text-sm sm:grid-cols-2">
                 {archivePeriod.classes.map((course) => (
                   <li

@@ -1,5 +1,6 @@
 import { and, eq, isNull, lte, or, sql } from "drizzle-orm";
 import { db } from "@/lib/db/client";
+import { ensurePeriodSchema } from "@/lib/db/period-schema";
 import { databaseRead } from "@/lib/db/read";
 import {
   gradebookHeads,
@@ -20,6 +21,7 @@ import { canonicalizeReport } from "./canonicalize";
 import { diffGradebooks } from "./diff";
 import { hashGradebook } from "./hash";
 import { unpackGradebook } from "./packed";
+import { catchUpPeriods, storePeriodObservation } from "./period-storage";
 import { appendGradebookRevision } from "./revision-write";
 import { schoolRankProjection } from "./school-rank-projection";
 import type { GradebookDelta, GradebookState } from "./types";
@@ -225,6 +227,9 @@ async function performSync(
   const previous = headResult(head);
 
   try {
+    await ensurePeriodSchema();
+    // Backfill also when the provider report is unchanged or temporarily unavailable.
+    await db.transaction((tx) => catchUpPeriods(tx, head.streamId));
     const resolved = await resolveReport(userId, head, discoverNewSource);
     const observedAt = new Date();
     const next = canonicalizeReport(resolved.report, head.state ?? undefined);
@@ -310,6 +315,7 @@ async function performSync(
         return null;
       }
 
+      await catchUpPeriods(tx, head.streamId);
       const sourceMessageId = source?.messageId ?? locked.sourceMessageId;
       const sourceEmailReceivedAt =
         source?.receivedAt ?? locked.sourceReceivedAt;
@@ -334,6 +340,19 @@ async function performSync(
           state: lockedNext,
           ...revisionFields,
         },
+      );
+
+      await storePeriodObservation(
+        tx,
+        head.streamId,
+        {
+          id: revisionId,
+          sequence,
+          stateHash: lockedHash,
+          observedAt,
+        },
+        lockedNext,
+        base,
       );
 
       await tx

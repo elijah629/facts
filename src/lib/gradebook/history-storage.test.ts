@@ -343,3 +343,146 @@ test("same-day changes and term/year transitions append in both storage formats"
     });
   }
 });
+
+test("materialized quarters and semesters backfill and capture closeouts independently", async () => {
+  const { appendGradebookRevision } = await import("./revision-write");
+  const {
+    catchUpPeriods,
+    listStoredPeriods,
+    listStoredPeriodRevisions,
+    readStoredPeriodRevision,
+    storePeriodObservation,
+  } = await import("./period-storage");
+  const migration = await Bun.file(
+    `${import.meta.dir}/../../../drizzle/0005_gradebook_period_archive.sql`,
+  ).text();
+  await engine.exec(migration);
+  await engine.exec(migration); // Explicit migration and app bootstrap can coexist.
+
+  for (const format of ["forward-v1", "reverse-v1"] as const) {
+    await transaction(async (tx) => {
+      const owner = `periods-${format}`;
+      await tx
+        .insert(schema.user)
+        .values({ id: owner, name: "Test", email: `${owner}@example.test` });
+      const [stream] = await tx
+        .insert(schema.gradebookStreams)
+        .values({ userId: owner, storageFormat: format })
+        .returning();
+      await tx.insert(schema.gradebookHeads).values({ streamId: stream.id });
+
+      const terms = [
+        ["Q4", 2025, 40],
+        ["Q4", 2025, 44],
+        ["S2", 2025, 45],
+        ["Q4", 2025, 46],
+        ["Q1", 2026, 47],
+        ["Q2", 2026, 48],
+        ["Q2", 2026, 50],
+        ["S1", 2026, 49],
+      ] as const;
+      const revisions = [];
+      let previous: ReturnType<typeof state> | null = null;
+      for (const [sequence, [term, year, mark]] of terms.entries()) {
+        if (sequence === 5) {
+          await catchUpPeriods(tx, stream.id);
+          await catchUpPeriods(tx, stream.id);
+        }
+        if (sequence === 6) await catchUpPeriods(tx, stream.id); // One older writer observed Q2 during rollout.
+        const sample = state();
+        sample.term = term;
+        sample.yearRange = { min: year, max: year + 1 };
+        sample.classes.chemistry.assignments.a1.earned = String(mark);
+        const observedAt = new Date(1788480000000 + sequence * 1000);
+        const stateHash = hashGradebook(sample);
+        const source = await appendGradebookRevision(tx, {
+          format,
+          streamId: stream.id,
+          previousSequence: sequence - 1,
+          previousState: previous,
+          state: sample,
+          stateHash,
+          observedAt,
+          sourceMessageId: null,
+          sourceEmailReceivedAt: null,
+        });
+        if (sequence >= 6)
+          await storePeriodObservation(
+            tx,
+            stream.id,
+            {
+              id: source.revisionId,
+              sequence,
+              observedAt,
+              stateHash,
+            },
+            sample,
+            previous,
+          );
+        await tx
+          .update(schema.gradebookHeads)
+          .set({
+            headRevisionId: source.revisionId,
+            headSequence: sequence,
+            headStateHash: stateHash,
+            currentState: sample,
+          })
+          .where(eq(schema.gradebookHeads.streamId, stream.id));
+        revisions.push(source.revisionId);
+        previous = sample;
+      }
+      await catchUpPeriods(tx, stream.id);
+      const periods = await listStoredPeriods(tx, stream.id);
+      expect(periods.map((item) => [item.year, item.term])).toEqual([
+        [2026, "S1"],
+        [2026, "Q2"],
+        [2026, "Q1"],
+        [2025, "Q4"],
+        [2025, "S2"],
+      ]);
+      const q4 = periods.find((item) => item.term === "Q4");
+      if (!q4?.periodId) throw new Error("Missing Q4 period");
+      expect(q4.revisionId).toBe(revisions[3]);
+      expect(q4.closeout?.revisionId).toBe(revisions[1]);
+      const q2 = periods.find((item) => item.term === "Q2");
+      expect(q2?.closeout?.revisionId).toBe(revisions[6]);
+      const savedQ4 = await listStoredPeriodRevisions(
+        tx,
+        stream.id,
+        q4.periodId,
+        -1,
+      );
+      expect(savedQ4.map((row) => row.revisionId)).toEqual([
+        revisions[0],
+        revisions[1],
+        revisions[3],
+      ]);
+      const first = await readStoredPeriodRevision(
+        tx,
+        stream.id,
+        q4.periodId,
+        revisions[0],
+      );
+      expect(first?.classes.chemistry.assignments.a1.earned).toBe("40");
+      expect(
+        await readStoredPeriodRevision(
+          tx,
+          foreignStream,
+          q4.periodId,
+          revisions[0],
+        ),
+      ).toBeNull();
+      expect(
+        await readStoredPeriodRevision(
+          tx,
+          stream.id,
+          q4.periodId,
+          revisions[2],
+        ),
+      ).toBeNull();
+      expect(
+        (await readHistoryRange(tx, stream.id)).map((row) => row.id),
+      ).toEqual(revisions);
+    });
+  }
+});

@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "@/lib/db/client";
+import { ensurePeriodSchema } from "@/lib/db/period-schema";
 import { databaseRead } from "@/lib/db/read";
 import {
   gradebookHeads,
@@ -7,14 +8,18 @@ import {
   gradebookStreams,
 } from "@/lib/db/schema";
 import { diffGradebooks } from "./diff";
-import { periodArchive } from "./periods";
+import {
+  catchUpPeriods,
+  listStoredPeriodRevisions,
+  listStoredPeriods,
+  readStoredPeriodRevision,
+} from "./period-storage";
 import { calculateGradebook, reportProjection } from "./projection";
 import {
   readHistoryHead,
   readHistoryRange,
   reconstructAt,
   reconstructRevision,
-  visitHistoryRange,
 } from "./reconstruct";
 import { type SyncResult, savedGradebookHead, syncGradebook } from "./sync";
 
@@ -78,21 +83,51 @@ export async function gradeHistoryWindow(
 }
 
 export async function savedGradePeriods(userId: string) {
+  await ensurePeriodSchema();
+  return databaseRead(() =>
+    db.transaction(async (tx) => {
+      const head = await readHistoryHead(tx, { userId });
+      if (!head) return [];
+      await catchUpPeriods(tx, head.streamId);
+      return listStoredPeriods(tx, head.streamId);
+    }),
+  );
+}
+
+export async function savedPeriodHistory(
+  userId: string,
+  periodId: string,
+  revisionId?: string,
+  after = -1,
+) {
+  await ensurePeriodSchema();
   return databaseRead(() =>
     db.transaction(
       async (tx) => {
         const head = await readHistoryHead(tx, { userId });
-        if (!head) return [];
-        const archive = periodArchive();
-        await visitHistoryRange(
+        if (!head) return null;
+        if (revisionId) {
+          const state = await readStoredPeriodRevision(
+            tx,
+            head.streamId,
+            periodId,
+            revisionId,
+          );
+          return state
+            ? { revisionId, grades: calculateGradebook(state).classes }
+            : null;
+        }
+        const rows = await listStoredPeriodRevisions(
           tx,
           head.streamId,
-          archive.observe,
-          0,
-          undefined,
-          head,
+          periodId,
+          after,
         );
-        return archive.list();
+        const revisions = rows.slice(0, 50);
+        return {
+          revisions,
+          nextAfter: rows.length > 50 ? revisions.at(-1)?.sequence : null,
+        };
       },
       { isolationLevel: "repeatable read", accessMode: "read only" },
     ),

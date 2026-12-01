@@ -120,3 +120,72 @@ export const gradebookRevisions = pgTable(
     ),
   ],
 );
+
+export const gradebookPeriods = pgTable(
+  "gradebook_periods",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    streamId: uuid("stream_id")
+      .notNull()
+      .references(() => gradebookStreams.id, { onDelete: "cascade" }),
+    yearStart: integer("year_start").notNull(),
+    yearEnd: integer("year_end").notNull(),
+    term: text("term").notNull(),
+    latestRevisionId: uuid("latest_revision_id")
+      .notNull()
+      .references(() => gradebookRevisions.id, { onDelete: "cascade" }),
+    latestSequence: integer("latest_sequence").notNull(),
+    latestStateHash: text("latest_state_hash").notNull(),
+    latestObservedAt: timestamp("latest_observed_at", {
+      withTimezone: true,
+    }).notNull(),
+    latestState: jsonb("latest_state").$type<GradebookState>().notNull(),
+    closingRevisionId: uuid("closing_revision_id").references(
+      () => gradebookRevisions.id,
+      { onDelete: "cascade" },
+    ),
+    closingSequence: integer("closing_sequence"),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    closingState: jsonb("closing_state").$type<GradebookState>(),
+  },
+  (table) => [
+    uniqueIndex("gradebook_periods_stream_year_term_uidx").on(
+      table.streamId,
+      table.yearStart,
+      table.yearEnd,
+      table.term,
+    ),
+  ],
+);
+
+export const gradebookPeriodRevisions = pgTable(
+  "gradebook_period_revisions",
+  {
+    revisionId: uuid("revision_id")
+      .primaryKey()
+      .references(() => gradebookRevisions.id, { onDelete: "cascade" }),
+    periodId: uuid("period_id")
+      .notNull()
+      .references(() => gradebookPeriods.id, { onDelete: "cascade" }),
+    sequence: integer("sequence").notNull(),
+    observedAt: timestamp("observed_at", { withTimezone: true }).notNull(),
+    stateHash: text("state_hash").notNull(),
+    reverseDelta: bytea("reverse_delta"),
+  },
+  (table) => [
+    uniqueIndex("gradebook_period_revisions_period_sequence_uidx").on(
+      table.periodId,
+      table.sequence,
+    ),
+  ],
+);
+
+export const gradebookPeriodCheckpoints = pgTable(
+  "gradebook_period_checkpoints",
+  {
+    streamId: uuid("stream_id")
+      .primaryKey()
+      .references(() => gradebookStreams.id, { onDelete: "cascade" }),
+    throughSequence: integer("through_sequence").notNull(),
+  },
+);

@@ -131,10 +131,41 @@ cannot be recovered from that chain.
 
 `GET /api/grades/periods` is private and uses the signed-in user's own stream.
 The OAuth-protected MCP tool `get_grade_periods` provides the same view. Both
-walk indexed revisions in bounded batches and return the latest observed
+read the period archive and return the latest observed
 course marks per exact school year and FACTS term. Older observations remain
 available through History. This is an observation archive, not a transcript:
 available terms depend on what FACTS provides. The college comparison uses
 verified semester grades separately, not quarter grades or inferred finals.
 Public UC campus benchmarks are checked in with their source and cohort year;
 no private transcript data is sent to UC.
+
+### Persisted period archive
+
+Migration `0005_gradebook_period_archive.sql` creates three additive tables.
+Each period is keyed by student gradebook stream, both school-year bounds and
+the exact FACTS term label. It stores a full latest state and its hash. A
+rollover freezes the previous period's last observed state, revision and close
+time. Later observations of that period append to its history and update its
+latest state; they do not replace the recorded closeout.
+
+Within a period, every observation keeps the source revision ID, timestamp and
+hash. It stores the same compressed reverse difference from the previous
+observation of that period, even if another period intervened. The first
+period observation has no delta. The original cross-period chain remains
+unchanged for existing History and MCP clients. The duplicated snapshots are
+intentional: period lookups no longer replay unrelated years or terms.
+
+Use `bun run db:migrate` for the normal rollout. If only the hosted runtime can
+reach Neon, the signed-in sync or archive read can apply the same idempotent
+additive SQL once under a transaction-scoped lock. No schema change is run as
+part of a build. Existing revisions backfill by stream on the next sync
+(including unchanged reports) or archive view. A per-stream checkpoint makes
+repeated runs a no-op; live updates write both histories and the checkpoint in
+the same transaction.
+
+The authenticated periods API takes `period=<uuid>` to list observations
+and accepts `after=<sequence>` for pagination. Add `revision=<uuid>` to read
+a specific revision through that period's own chain. A closeout is the latest
+grade seen before rollover, not an official end-of-term transcript result.
+No missing local record is invented and a semester is only recorded if FACTS
+actually sends a semester-labeled report.
