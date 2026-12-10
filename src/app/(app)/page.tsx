@@ -160,7 +160,7 @@ export default function Home() {
         </div>
         <p className="text-xs text-muted-foreground">
           {classRanking?.status === "active"
-            ? `Class rank appears at ${classRanking.minimum} active participants per period.`
+            ? "Class ranks are among opted-in students in your section."
             : "Private class ranks are optional."}{" "}
           <Link
             href="/settings#class-ranking"

@@ -1,8 +1,8 @@
 import { sql } from "drizzle-orm";
 import { gradebookHeads, gradebookStreams } from "@/lib/db/schema";
 import {
+  CLASS_RANK_CONSENT_VERSION,
   CLASS_RANK_FRESH_DAYS,
-  CLASS_RANK_MINIMUM,
 } from "./class-rank-projection";
 
 export function classRankCutoff(now: Date) {
@@ -20,7 +20,7 @@ export function classRankQuery(userId: string, now: Date) {
       cross join lateral jsonb_to_recordset(h.class_rank_scores)
         as mine(section text, "fullName" text, score integer)
       where s.user_id = ${userId}
-        and h.class_rank_consent_key = h.rank_student_key
+        and h.class_rank_consent_key = (${CLASS_RANK_CONSENT_VERSION} || ':' || h.rank_student_key)
         and h.last_successful_fetch_at >= ${cutoff}::timestamptz
         and h.last_error_code is null
     ), distinct_students as (
@@ -31,7 +31,7 @@ export function classRankQuery(userId: string, now: Date) {
       cross join lateral jsonb_to_recordset(h.class_rank_scores)
         as peer(section text, score integer)
       where peer.section = v.section
-        and h.class_rank_consent_key = h.rank_student_key
+        and h.class_rank_consent_key = (${CLASS_RANK_CONSENT_VERSION} || ':' || h.rank_student_key)
         and h.last_successful_fetch_at >= ${cutoff}::timestamptz
         and h.last_error_code is null
       group by v.section, v.rank_student_key, v."fullName", v.score, h.rank_student_key
@@ -43,7 +43,6 @@ export function classRankQuery(userId: string, now: Date) {
       count(*) filter (where score = viewer_score) > 1 as tied
     from distinct_students
     group by section, "fullName"
-    having count(*) >= ${CLASS_RANK_MINIMUM}
-      and bool_or(rank_student_key = viewer_key and score = viewer_score)
+    having bool_or(rank_student_key = viewer_key and score = viewer_score)
   `;
 }

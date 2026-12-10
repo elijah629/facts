@@ -2,7 +2,11 @@ import { classGrade } from "@/lib/grades";
 import { periodFromFullName } from "@/lib/report/class-order";
 import type { Class, Report } from "@/types/report";
 
-export const CLASS_RANK_MINIMUM = 10;
+export const CLASS_RANK_CONSENT_VERSION = "all-sizes-v2";
+
+export function classRankConsentKey(studentKey: string) {
+  return `${CLASS_RANK_CONSENT_VERSION}:${studentKey}`;
+}
 export const CLASS_RANK_FRESH_DAYS = 7;
 
 export type ClassRankScore = {
@@ -24,7 +28,6 @@ export type ClassRankResponse = {
   status: ClassRankStatus;
   eligible: boolean;
   ranks: ClassRank[];
-  minimum: number;
   freshDays: number;
 };
 

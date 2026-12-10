@@ -19,7 +19,10 @@ import { decryptSource, encryptSource } from "@/lib/security/source-encryption";
 import type { Report } from "@/types/report";
 import { applyGradebookDelta } from "./apply-delta";
 import { canonicalizeReport } from "./canonicalize";
-import { projectClassRankScores } from "./class-rank-projection";
+import {
+  classRankConsentKey,
+  projectClassRankScores,
+} from "./class-rank-projection";
 import { diffGradebooks } from "./diff";
 import { hashGradebook } from "./hash";
 import { unpackGradebook } from "./packed";
@@ -243,7 +246,7 @@ async function performSync(
         source.url !==
           (head.encryptedUrl ? decryptSource(head.encryptedUrl) : null));
     const ranking = schoolRankProjection(resolved.report, resolved.reportUrl);
-    const consentMatches = sql`${gradebookHeads.classRankConsentKey} = ${ranking.rankStudentKey}::text`;
+    const consentMatches = sql`${gradebookHeads.classRankConsentKey} = ${ranking.rankStudentKey ? classRankConsentKey(ranking.rankStudentKey) : null}::text`;
     const classRankingReady = await ensureClassRankSchema().then(
       () => true,
       () => false,

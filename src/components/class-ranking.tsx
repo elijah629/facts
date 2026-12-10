@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import type {
-  ClassRank,
-  ClassRankResponse,
+import {
+  CLASS_RANK_CONSENT_VERSION,
+  type ClassRank,
+  type ClassRankResponse,
 } from "@/lib/gradebook/class-rank-projection";
 import { useReport } from "@/lib/report/store";
 import { Button } from "./ui/button";
@@ -49,6 +50,7 @@ export function ClassRankBadge({ standing }: { standing: ClassRank }) {
   return (
     <span className="inline-flex items-center rounded-md bg-muted px-2 py-0.5 text-xs font-medium tabular-nums">
       {standing.tied ? "Tied " : ""}#{standing.rank} of {standing.total}
+      {standing.total === 1 ? " · Only participant" : ""}
     </span>
   );
 }
@@ -66,7 +68,10 @@ export function ClassRankingPreferences() {
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ enabled }),
+        body: JSON.stringify({
+          enabled,
+          consentVersion: CLASS_RANK_CONSENT_VERSION,
+        }),
       });
       if (!response.ok) {
         if (response.status === 409) {
@@ -113,10 +118,10 @@ export function ClassRankingPreferences() {
       </p>
       {data && (
         <p className="text-sm text-muted-foreground">
-          Each rank needs at least {data.minimum} opted-in students with grades
-          synced in the past {data.freshDays} days. Joining covers all eligible
-          classes on this term’s report. You can leave at any time and will need
-          to opt in again for a new term.
+          Ranks include only students who opted in and synced in the past{" "}
+          {data.freshDays} days, even in very small groups. In a small group,
+          classmates may be able to infer who scored higher. Joining covers all
+          eligible classes this term. You can leave any time.
         </p>
       )}
       <div className="flex flex-wrap gap-2">

@@ -7,11 +7,12 @@ import { databaseRead } from "@/lib/db/read";
 import { gradebookHeads, gradebookStreams } from "@/lib/db/schema";
 import { requiredEnv } from "@/lib/env";
 import {
+  CLASS_RANK_CONSENT_VERSION,
   CLASS_RANK_FRESH_DAYS,
-  CLASS_RANK_MINIMUM,
   type ClassRank,
   type ClassRankResponse,
   canRankSchoolReport,
+  classRankConsentKey,
   projectClassRankScores,
 } from "@/lib/gradebook/class-rank-projection";
 import {
@@ -75,7 +76,9 @@ export async function GET() {
         fresh(row, now) &&
         canRankSchoolReport(session.user, row.cohort, row.studentName),
     );
-    const optedIn = Boolean(row?.consent && row.consent === row.student);
+    const optedIn = Boolean(
+      row?.student && row.consent === classRankConsentKey(row.student),
+    );
     const status = optedIn ? (eligible ? "active" : "waiting") : "off";
     const ranks =
       status === "active"
@@ -90,7 +93,6 @@ export async function GET() {
         status,
         eligible,
         ranks,
-        minimum: CLASS_RANK_MINIMUM,
         freshDays: CLASS_RANK_FRESH_DAYS,
       } satisfies ClassRankResponse,
       { headers },
@@ -113,6 +115,9 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
   if (typeof body?.enabled !== "boolean")
     return failure("invalid_request", 400);
+  if (body.enabled && body.consentVersion !== CLASS_RANK_CONSENT_VERSION) {
+    return failure("refresh_required", 400);
+  }
 
   try {
     await ensureClassRankSchema();
@@ -147,7 +152,10 @@ export async function POST(request: Request) {
       if (scores.length === 0) return false;
       await tx
         .update(gradebookHeads)
-        .set({ classRankConsentKey: row.student, classRankScores: scores })
+        .set({
+          classRankConsentKey: classRankConsentKey(row.student),
+          classRankScores: scores,
+        })
         .where(eq(gradebookHeads.streamId, row.streamId));
       return true;
     });

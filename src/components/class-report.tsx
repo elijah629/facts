@@ -71,14 +71,11 @@ export function ClassReport({ index }: { index: number }) {
         </div>
         {period !== undefined && (
           <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-            <span>Period {period} · Class rank</span>
+            <span>Period {period} · Opt-in class rank</span>
             {standing ? (
               <ClassRankBadge standing={standing} />
             ) : classRanking?.status === "active" ? (
-              <span>
-                Shown once {classRanking.minimum} students in this class have
-                opted in and synced.
-              </span>
+              <span>No rank is available for this class yet.</span>
             ) : (
               <Link
                 href="/settings#class-ranking"

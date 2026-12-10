@@ -4,6 +4,7 @@ import { PgDialect } from "drizzle-orm/pg-core";
 import type { Class } from "@/types/report";
 import {
   canRankSchoolReport,
+  classRankConsentKey,
   projectClassRankScores,
 } from "./class-rank-projection";
 import { classRankQuery } from "./class-rank-query";
@@ -96,7 +97,7 @@ test("rank is private, honors ties, and excludes opted-out, stale and unrelated 
     {
       cohort = "school-a-term-1",
       date = "2026-12-09",
-      consent = student,
+      consent = classRankConsentKey(student),
       error = null as string | null,
       section = "ag-2",
       marks = 9999,
@@ -152,6 +153,7 @@ test("rank is private, honors ties, and excludes opted-out, stale and unrelated 
     await add("account-15", "student-1", { marks: 1000 });
     await add("account-16", "student-16", { consent: "old-student-identity" });
     await add("account-17", "student-17", { error: "SYNC_FAILED" });
+    await add("account-18", "student-18", { consent: "student-18" });
     const ag = async (id: string) =>
       (await ranks(id)).filter(
         (r) => (r as { fullName: string }).fullName === "ARTV 105 - 2",
@@ -165,16 +167,27 @@ test("rank is private, honors ties, and excludes opted-out, stale and unrelated 
     expect(await ranks("account-8")).toHaveLength(2);
     expect(await ranks("account-16")).toEqual([]);
     expect(await ranks("not-enrolled")).toEqual([]);
+    expect(await ranks("account-18")).toEqual([]);
     expect(await ag("account-11")).toEqual([]);
-    // With conflicting copies, the student is not counted; 9 eligible is not enough.
+    expect(await ranks("account-11")).toContainEqual({
+      fullName: "ARTV 105 - 3",
+      rank: 1,
+      total: 1,
+      tied: false,
+    });
+    // With conflicting copies, the student is not counted; the remaining students still rank.
     await db.exec(`update gradebook_heads set class_rank_scores =
       jsonb_set(class_rank_scores, '{0,score}', '7777') where stream_id = 'account-15'`);
-    expect(await ag("account-8")).toEqual([]);
+    expect(await ag("account-8")).toEqual([
+      { fullName: "ARTV 105 - 2", rank: 3, total: 9, tied: false },
+    ]);
     await db.exec(
       `update gradebook_heads set class_rank_consent_key = null, class_rank_scores = null where stream_id in ('account-15','account-9')`,
     );
     expect(await ranks("account-9")).toEqual([]);
-    expect(await ag("account-8")).toEqual([]);
+    expect(await ag("account-8")).toEqual([
+      { fullName: "ARTV 105 - 2", rank: 2, total: 9, tied: false },
+    ]);
   } finally {
     await db.close();
   }
