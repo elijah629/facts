@@ -91,7 +91,3 @@ Vercel configuration:
 
 Connect ChatGPT to `https://facts.eli.best/mcp`. OAuth discovery, authorization,
 consent, audience validation, and JWKS verification are served by Better Auth.
-
-### Class rank by period
-
-Garces students with a matching verified Google account can turn rankings on in Settings. The feature is off by default. If enabled for the current term, it compares synchronized course grades to two decimal percentage places within the same FACTS district, year, term, course code, period and teacher. Ties share the same rank. Ranks include distinct participants with healthy syncs in the past week, even when only one student has opted in. Small cohorts may reveal relative placement, which is disclosed before opting in. Earlier consent does not cover the smaller cohorts. The API returns only your own class rank, cohort size and whether you tied, not anyone else's grades or identity. Consent is reset when the report identity or term changes. Leaving clears the separate ranking projection immediately and does not erase private grade history.

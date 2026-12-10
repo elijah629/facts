@@ -3,7 +3,6 @@
 import { ArrowDownRight, ArrowUpRight, ChevronRight } from "lucide-react";
 import Link from "next/link";
 
-import { ClassRankBadge, useClassRanking } from "@/components/class-ranking";
 import { GradeChange, GradeMark } from "@/components/grade-mark";
 import { refreshGradebook } from "@/components/gradebook-loader";
 import { SchoolStanding } from "@/components/school-standing";
@@ -18,7 +17,6 @@ import {
 } from "@/components/ui/card";
 import { classGrade, schoolGpas } from "@/lib/grades";
 import { formatGradeChange } from "@/lib/grades/display";
-import { periodFromFullName } from "@/lib/report/class-order";
 import { useReport } from "@/lib/report/store";
 
 export default function Home() {
@@ -32,7 +30,6 @@ export default function Home() {
   const gpaChanges = useReport((x) => x.gpaChanges);
   const changesObservedAt = useReport((x) => x.changesObservedAt);
 
-  const { data: classRanking } = useClassRanking(Boolean(report));
   if (!report) {
     return (
       <>
@@ -63,9 +60,6 @@ export default function Home() {
     );
   }
 
-  const rankByName = new Map(
-    classRanking?.ranks.map((rank) => [rank.fullName, rank]),
-  );
   const school = schoolGpas(report.classes);
   const currentGPA = weighted ? school.weighted : school.unweighted;
 
@@ -108,7 +102,7 @@ export default function Home() {
       <section aria-labelledby="class-grades" className="space-y-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="class-grades" className="text-lg font-semibold">
-            Classes by period
+            Class grades
           </h2>
           {movement.length > 0 && (
             <div className="flex items-center gap-3 text-xs font-medium">
@@ -123,52 +117,28 @@ export default function Home() {
           )}
         </div>
         <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-          {report.classes.map((course, index) => {
-            const period = periodFromFullName(course.fullName);
-            const standing = rankByName.get(course.fullName);
-            return (
-              <Link
-                key={course.fullName}
-                href={`/class/${index}`}
-                className="flex items-center gap-3 rounded-xl border bg-card px-4 py-3 transition-colors hover:bg-muted/60"
-              >
-                <div className="min-w-0 flex-1">
-                  {period !== undefined && (
-                    <p className="mb-1 text-xs text-muted-foreground">
-                      Period {period}
-                    </p>
-                  )}
-                  <p className="wrap-break-word text-sm font-medium">
-                    {course.displayName}
-                  </p>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                    <GradeMark percentage={classGrade(course)} />
-                    <GradeChange
-                      value={classChanges[course.fullName]}
-                      compact
-                    />
-                    {standing && <ClassRankBadge standing={standing} />}
-                  </div>
+          {report.classes.map((course, index) => (
+            <Link
+              key={course.fullName}
+              href={`/class/${index}`}
+              className="flex items-center gap-3 rounded-xl border bg-card px-4 py-3 transition-colors hover:bg-muted/60"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="wrap-break-word text-sm font-medium">
+                  {course.displayName}
+                </p>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <GradeMark percentage={classGrade(course)} />
+                  <GradeChange value={classChanges[course.fullName]} compact />
                 </div>
-                <ChevronRight
-                  className="size-3 shrink-0 text-muted-foreground"
-                  aria-hidden="true"
-                />
-              </Link>
-            );
-          })}
+              </div>
+              <ChevronRight
+                className="size-3 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
+            </Link>
+          ))}
         </div>
-        <p className="text-xs text-muted-foreground">
-          {classRanking?.status === "active"
-            ? "Class ranks are among opted-in students in your section."
-            : "Private class ranks are optional."}{" "}
-          <Link
-            href="/settings#class-ranking"
-            className="underline underline-offset-2"
-          >
-            Class rank settings
-          </Link>
-        </p>
         {movement.length > 0 && (
           <p className="text-xs text-muted-foreground">
             Changes since the previous saved gradebook, in percentage points.

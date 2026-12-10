@@ -11,7 +11,6 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
-import type { ClassRankScore } from "@/lib/gradebook/class-rank-projection";
 import type { HistoryFormat } from "@/lib/gradebook/history-chain";
 import type { GradebookDelta, GradebookState } from "@/lib/gradebook/types";
 import { user } from "./auth-schema";
@@ -74,8 +73,6 @@ export const gradebookHeads = pgTable(
     rankCohort: text("rank_cohort"),
     rankStudentKey: text("rank_student_key"),
     rankGpa: integer("rank_gpa"),
-    classRankConsentKey: text("class_rank_consent_key"),
-    classRankScores: jsonb("class_rank_scores").$type<ClassRankScore[]>(),
     lastErrorCode: text("last_error_code"),
     lastErrorMessage: text("last_error_message"),
     updatedAt: timestamp("updated_at", { withTimezone: true })

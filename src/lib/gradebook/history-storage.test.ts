@@ -62,11 +62,6 @@ beforeAll(async () => {
       `${import.meta.dir}/../../../drizzle/0004_school_standing.sql`,
     ).text(),
   );
-  await engine.exec(
-    await Bun.file(
-      `${import.meta.dir}/../../../drizzle/0006_class_rank_consent.sql`,
-    ).text(),
-  );
   await database.insert(schema.user).values([
     { id: "owner", name: "Test owner", email: "owner@example.test" },
     { id: "other", name: "Test other", email: "other@example.test" },

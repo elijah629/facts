@@ -1,5 +1,4 @@
 import { and, eq, isNull, lte, or, sql } from "drizzle-orm";
-import { ensureClassRankSchema } from "@/lib/db/class-rank-schema";
 import { db } from "@/lib/db/client";
 import { ensurePeriodSchema } from "@/lib/db/period-schema";
 import { databaseRead } from "@/lib/db/read";
@@ -19,10 +18,6 @@ import { decryptSource, encryptSource } from "@/lib/security/source-encryption";
 import type { Report } from "@/types/report";
 import { applyGradebookDelta } from "./apply-delta";
 import { canonicalizeReport } from "./canonicalize";
-import {
-  classRankConsentKey,
-  projectClassRankScores,
-} from "./class-rank-projection";
 import { diffGradebooks } from "./diff";
 import { hashGradebook } from "./hash";
 import { unpackGradebook } from "./packed";
@@ -245,20 +240,8 @@ async function performSync(
       (source.messageId !== head.sourceMessageId ||
         source.url !==
           (head.encryptedUrl ? decryptSource(head.encryptedUrl) : null));
-    const ranking = schoolRankProjection(resolved.report, resolved.reportUrl);
-    const consentMatches = sql`${gradebookHeads.classRankConsentKey} = ${ranking.rankStudentKey ? classRankConsentKey(ranking.rankStudentKey) : null}::text`;
-    const classRankingReady = await ensureClassRankSchema().then(
-      () => true,
-      () => false,
-    );
     const status = {
-      ...ranking,
-      ...(classRankingReady
-        ? {
-            classRankConsentKey: sql`case when ${consentMatches} then ${gradebookHeads.classRankConsentKey} else null end`,
-            classRankScores: sql`case when ${consentMatches} then ${JSON.stringify(projectClassRankScores(resolved.report))}::jsonb else null end`,
-          }
-        : {}),
+      ...schoolRankProjection(resolved.report, resolved.reportUrl),
       lastAttemptAt: attemptedAt,
       lastSuccessfulFetchAt: observedAt,
       lastErrorCode: null,

@@ -1,8 +1,8 @@
 import type { Class } from "@/types/report";
 
-export function periodFromFullName(fullName: string): number | undefined {
-  const period = Number(fullName.match(/[-–—]\s*(\d+)\s*$/)?.[1]);
-  return Number.isSafeInteger(period) && period > 0 ? period : undefined;
+function periodFromFullName(fullName: string): number | undefined {
+  const period = fullName.match(/-\s*(\d+)\s*$/)?.[1];
+  return period === undefined ? undefined : Number(period);
 }
 
 /** Sort classes by their trailing FACTS period number, then name. */
