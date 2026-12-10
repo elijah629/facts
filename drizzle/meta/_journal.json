@@ -43,6 +43,13 @@
       "when": 1796152388153,
       "tag": "0005_gradebook_period_archive",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796884660988,
+      "tag": "0006_class_rank_consent",
+      "breakpoints": true
     }
   ]
 }

@@ -1,6 +1,7 @@
 import { ChevronRight, FileText, Plug, RefreshCw } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ClassRankingPreferences } from "@/components/class-ranking";
 import { SettingsPreferences } from "@/components/settings-preferences";
 
 export const metadata: Metadata = { title: "Settings · facts" };
@@ -35,6 +36,7 @@ export default function SettingsPage() {
       <section className="rounded-xl border p-4">
         <SettingsPreferences />
       </section>
+      <ClassRankingPreferences />
       <nav
         aria-label="Account and reports"
         className="divide-y overflow-hidden rounded-xl border"
