@@ -41,6 +41,7 @@ import { classGrade, sectionGradePoints } from "@/lib/grades";
 import { useReport } from "@/lib/report/store";
 
 type CalculatorMode = "required" | "projected";
+type FinalGradingMode = "category" | "weight";
 type FinalScenario = "final-only" | "final-plus-replace";
 
 function parsePercent(value: string, max = FINAL_SEARCH_MAX): number | null {
@@ -70,6 +71,8 @@ export function FinalCalculator({ initialCourse }: { initialCourse?: string }) {
   const [selectedFinalIndex, setFinalSectionIndex] = useState("");
   const [selectedReplaceIndex, setReplaceSectionIndex] = useState("");
   const [mode, setMode] = useState<CalculatorMode>("required");
+  const [finalGradingMode, setFinalGradingMode] = useState<FinalGradingMode>("category");
+  const [finalWeight, setFinalWeight] = useState("20");
   const [scenario, setScenario] = useState<FinalScenario>("final-only");
   const [goal, setGoal] = useState("90");
   const [finalScore, setFinalScore] = useState("85");
@@ -88,7 +91,9 @@ export function FinalCalculator({ initialCourse }: { initialCourse?: string }) {
     : -1;
   const candidate =
     selectedFinalIndex === "" ? defaultFinalIndex : Number(selectedFinalIndex);
-  const finalIndex = selectedClass?.sections[candidate] ? candidate : undefined;
+  const finalIndex = finalGradingMode === "category" && selectedClass?.sections[candidate]
+    ? candidate
+    : undefined;
   const finalSectionIndex = finalIndex?.toString() ?? "";
   const defaultReplaceIndex = selectedClass?.sections.findIndex(
     (_section, index) => index !== finalIndex,
@@ -119,16 +124,20 @@ export function FinalCalculator({ initialCourse }: { initialCourse?: string }) {
   const targetPercent = parsePercent(goal, 150);
   const enteredFinalPercent = parsePercent(finalScore);
   const enteredFinalPoints = parsePositiveNumber(finalPossiblePoints);
-  const effectiveFinalPoints =
-    selectedClass?.gradingMethod === "percent" ? 100 : enteredFinalPoints;
+  const enteredFinalWeight = parsePercent(finalWeight, 100);
+  const validFinalWeight = enteredFinalWeight !== null && enteredFinalWeight > 0;
   const projectionOptions =
-    finalIndex !== undefined && effectiveFinalPoints !== null
-      ? {
-          finalPossiblePoints: effectiveFinalPoints,
-          finalSectionIndex: finalIndex,
-          replaceSectionIndex: activeReplaceIndex,
-        }
-      : null;
+    finalGradingMode === "weight"
+      ? validFinalWeight && enteredFinalWeight !== null
+        ? { finalWeight: enteredFinalWeight, replaceSectionIndex: activeReplaceIndex }
+        : null
+      : finalIndex !== undefined && enteredFinalPoints !== null
+        ? {
+            finalPossiblePoints: enteredFinalPoints,
+            finalSectionIndex: finalIndex,
+            replaceSectionIndex: activeReplaceIndex,
+          }
+        : null;
   const projectedGrade =
     selectedClass && projectionOptions && enteredFinalPercent !== null
       ? gradeWithFinal(selectedClass, {
@@ -210,8 +219,8 @@ export function FinalCalculator({ initialCourse }: { initialCourse?: string }) {
                 Grade and final calculator
               </CardTitle>
               <CardDescription className="max-w-2xl text-base">
-                Add a what-if final assignment to any category. The calculator
-                uses the same POINTS, MIXED, or PERCENT rules as the report.
+                Add a final to a gradebook category or give it a fixed percentage
+                of the overall grade, regardless of the class grading method.
               </CardDescription>
             </div>
             <div className="grid gap-1 md:text-right">
@@ -270,6 +279,43 @@ export function FinalCalculator({ initialCourse }: { initialCourse?: string }) {
             }
 
             <div className="grid gap-2">
+              <Label htmlFor="final-grading-mode">Final grading mode</Label>
+              <Select
+                value={finalGradingMode}
+                onValueChange={(value) => setFinalGradingMode(value as FinalGradingMode)}
+              >
+                <SelectTrigger id="final-grading-mode" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="category">Points / gradebook category</SelectItem>
+                  <SelectItem value="weight">Percent of overall grade</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            {finalGradingMode === "weight" ? (
+              <div className="grid gap-2">
+                <Label htmlFor="final-weight">Final weight (%)</Label>
+                <Input
+                  id="final-weight"
+                  type="number"
+                  min={0.01}
+                  max={100}
+                  step="any"
+                  value={finalWeight}
+                  onChange={(event) => setFinalWeight(event.target.value)}
+                  aria-invalid={!validFinalWeight}
+                />
+                <p className="text-sm text-muted-foreground">
+                  Enter 20 for a final worth 20% of the overall grade.
+                  All existing coursework makes up the remaining percentage.
+                  Use this for a final not already included in your current grade.
+                </p>
+              </div>
+            ) : (
+            <>
+            <div className="grid gap-2">
               <Label htmlFor="final-category">Final category</Label>
               <Select
                 value={finalSectionIndex}
@@ -304,8 +350,6 @@ export function FinalCalculator({ initialCourse }: { initialCourse?: string }) {
               </p>
             </div>
 
-            {(selectedClass?.gradingMethod === "points" ||
-              selectedClass?.gradingMethod === "mixed") && (
               <div className="grid gap-2">
                 <Label htmlFor="final-points">Final possible points</Label>
                 <Input
@@ -320,11 +364,12 @@ export function FinalCalculator({ initialCourse }: { initialCourse?: string }) {
                   aria-invalid={enteredFinalPoints === null}
                 />
                 <p className="text-sm text-muted-foreground">
-                  Point value matters in{" "}
-                  {selectedClass.gradingMethod.toUpperCase()} classes. Use the
-                  possible score printed on the final or syllabus.
+                  {selectedClass?.gradingMethod === "percent"
+                    ? "Assignments are averaged equally within this category, so the point value does not change the weight."
+                    : "Use the possible score printed on the final or syllabus."}
                 </p>
               </div>
+            </>
             )}
 
             <div className="grid gap-2">
@@ -482,15 +527,25 @@ export function FinalCalculator({ initialCourse }: { initialCourse?: string }) {
             <CardContent className="grid gap-4 text-sm">
               <dl className="grid gap-3 sm:grid-cols-2">
                 <div className="grid gap-1 rounded-lg border p-4">
-                  <dt className="text-muted-foreground">Final category</dt>
+                  <dt className="text-muted-foreground">
+                    {finalGradingMode === "weight" ? "Final weight" : "Final category"}
+                  </dt>
                   <dd className="font-semibold">
-                    {selectedFinalSection?.name ?? "None selected"}
+                    {finalGradingMode === "weight"
+                      ? validFinalWeight && enteredFinalWeight !== null
+                        ? formatPercent(enteredFinalWeight)
+                        : "—"
+                      : selectedFinalSection?.name ?? "None selected"}
                   </dd>
                 </div>
                 <div className="grid gap-1 rounded-lg border p-4">
-                  <dt className="text-muted-foreground">Current category</dt>
+                  <dt className="text-muted-foreground">
+                    {finalGradingMode === "weight" ? "Coursework grade" : "Current category"}
+                  </dt>
                   <dd className="font-semibold">
-                    {currentFinalSectionGrade === false
+                    {finalGradingMode === "weight"
+                      ? currentGrade === null ? "No graded work" : formatPercent(currentGrade)
+                      : currentFinalSectionGrade === false
                       ? "No graded work"
                       : `${formatPercent(
                           currentFinalSectionGrade,
