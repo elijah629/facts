@@ -17,16 +17,18 @@ export function SchoolStanding() {
   const [result, setResult] = useState<{
     updatedAt?: number;
     standing?: SchoolRank | null;
+    gradeStanding?: SchoolRank | null;
   }>();
   useEffect(() => {
     const controller = new AbortController();
     fetch("/api/grades/rank", { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error();
-        const { standing } = (await response.json()) as {
+        const { standing, gradeStanding } = (await response.json()) as {
           standing: SchoolRank | null;
+          gradeStanding: SchoolRank | null;
         };
-        if (!controller.signal.aborted) setResult({ updatedAt, standing });
+        if (!controller.signal.aborted) setResult({ updatedAt, standing, gradeStanding });
       })
       .catch(() => {
         if (!controller.signal.aborted) setResult({ updatedAt });
@@ -35,16 +37,29 @@ export function SchoolStanding() {
   }, [updatedAt]);
 
   const current = result?.updatedAt === updatedAt ? result : undefined;
-  const standing = current?.standing;
+  return (
+    <div className="grid gap-4 sm:grid-cols-2">
+      <StandingCard title="Grade standing" standing={current?.gradeStanding} current={Boolean(current)} grade />
+      <StandingCard title="School standing" standing={current?.standing} current={Boolean(current)} />
+    </div>
+  );
+}
+
+function StandingCard({ title, standing, current, grade = false }: {
+  title: string;
+  standing?: SchoolRank | null;
+  current: boolean;
+  grade?: boolean;
+}) {
   return (
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <ChartNoAxesColumnIncreasing className="size-5" aria-hidden="true" />
-          School standing
+          {title}
         </CardTitle>
         <CardDescription>
-          Unweighted term GPA among FACTS app users in your school or district.
+          {grade ? "Weighted term GPA among app users in your estimated grade level (based on English coursework)." : "Weighted term GPA among FACTS app users in your school or district."}
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -93,7 +108,7 @@ export function SchoolStanding() {
             {!current
               ? "Loading your standing…"
               : standing === null
-                ? "Standing is shown once at least 10 students have recent grades for the same term."
+                ? "Standing requires at least 10 eligible students with recent, comparable grades for the same term. Garces requires seven graded courses."
                 : "School standing is temporarily unavailable."}
           </p>
         )}
