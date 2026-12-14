@@ -40,6 +40,44 @@ function cls(
 }
 
 describe("final calculator", () => {
+  test.each(["points", "mixed", "percent"] as const)(
+    "supports a 20%% overall final weight independently of %s grading",
+    (gradingMethod) => {
+      const course = cls(gradingMethod, [
+        section("Coursework", [assignment(90, 100)], 1),
+      ]);
+
+      expect(gradeWithFinal(course, {
+        finalPercent: 1,
+        finalWeight: 0.2,
+      })).toBeCloseTo(0.92);
+      expect(requiredFinalScore(course, {
+        targetPercent: 0.91,
+        finalWeight: 0.2,
+      }).score).toBeCloseTo(95);
+    },
+  );
+
+  test("applies lowest-score replacement before the overall final weight", () => {
+    const course = cls("points", [
+      section("Coursework", [assignment(60, 100), assignment(90, 100, 1)]),
+    ]);
+    expect(gradeWithFinal(course, {
+      finalPercent: 1,
+      finalWeight: 0.2,
+      replaceSectionIndex: 0,
+    })).toBeCloseTo(0.96);
+  });
+
+  test("rejects invalid overall weights and supports a 100% final", () => {
+    const course = cls("points", []);
+    for (const finalWeight of [0, -0.2, 1.01, NaN]) {
+      expect(gradeWithFinal(course, { finalPercent: 0.9, finalWeight })).toBeNull();
+    }
+    expect(gradeWithFinal(course, { finalPercent: 0.9, finalWeight: 1 })).toBe(0.9);
+    expect(gradeWithFinal(course, { finalPercent: 0.9, finalWeight: 0.2 })).toBeNull();
+  });
+
   test("adds a points-based final using its actual possible points", () => {
     const course = cls("points", [
       section("Coursework", [assignment(80, 100)]),
