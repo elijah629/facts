@@ -15,10 +15,19 @@ export async function GET() {
       { status: 401, headers },
     );
   try {
-    const result = await databaseRead(() =>
-      db.execute<SchoolRank>(schoolRankQuery(session.user.id, new Date())),
+    const now = new Date();
+    const [school, grade] = await Promise.all([
+      databaseRead(() =>
+        db.execute<SchoolRank>(schoolRankQuery(session.user.id, now, "school")),
+      ),
+      databaseRead(() =>
+        db.execute<SchoolRank>(schoolRankQuery(session.user.id, now, "grade")),
+      ),
+    ]);
+    return NextResponse.json(
+      { standing: school.rows[0] ?? null, gradeStanding: grade.rows[0] ?? null },
+      { headers },
     );
-    return NextResponse.json({ standing: result.rows[0] ?? null }, { headers });
   } catch {
     console.warn("School standing query failed");
     return NextResponse.json(

@@ -4,6 +4,7 @@ import { neonDatabaseUrl } from "../src/lib/env";
 import { reportProjection } from "../src/lib/gradebook/projection";
 import {
   SCHOOL_RANK_MAX_AGE_MS,
+  SCHOOL_RANK_VERSION,
   schoolRankProjection,
 } from "../src/lib/gradebook/school-rank-projection";
 import type { GradebookState } from "../src/lib/gradebook/types";
@@ -35,10 +36,10 @@ async function backfill() {
         `select stream_id, head_state_hash, encrypted_active_facts_url, current_state, last_successful_fetch_at
          from gradebook_heads
          where ($1::uuid is null or stream_id > $1) and last_successful_fetch_at >= $2
-           and rank_cohort is null and current_state is not null and head_state_hash is not null
+           and (rank_cohort is null or rank_cohort not like $3) and current_state is not null and head_state_hash is not null
            and encrypted_active_facts_url is not null
          order by stream_id limit 25`,
-        [cursor, cutoff],
+        [cursor, cutoff, `["${SCHOOL_RANK_VERSION}",%`],
       );
       if (!page.rows.length) break;
       for (const head of page.rows) {
@@ -60,7 +61,7 @@ async function backfill() {
         const result = await client.query(
           `update gradebook_heads set rank_cohort = $1, rank_student_key = $2, rank_gpa = $3
            where stream_id = $4 and head_state_hash = $5 and last_successful_fetch_at = $6
-             and encrypted_active_facts_url = $7 and rank_cohort is null`,
+             and encrypted_active_facts_url = $7 and (rank_cohort is null or rank_cohort not like $8)`,
           [
             fields.rankCohort,
             fields.rankStudentKey,
@@ -69,6 +70,7 @@ async function backfill() {
             head.head_state_hash,
             head.last_successful_fetch_at,
             head.encrypted_active_facts_url,
+            `["${SCHOOL_RANK_VERSION}",%`,
           ],
         );
         updated += result.rowCount ?? 0;

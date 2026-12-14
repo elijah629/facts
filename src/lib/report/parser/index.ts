@@ -24,27 +24,36 @@ export function parseReportDocument(html: string): Document {
   return document as unknown as Document;
 }
 
-function extractTableGroups(doc: Document): HTMLTableElement[][] {
-  const elements = Array.from(doc.body.childNodes);
+// A course header is identified by the same grading-method cell that parseClass
+// reads. A BR is merely presentation markup and is not a course boundary.
+function isClassHeader(table: HTMLTableElement): boolean {
+  const rows = table.tBodies?.[0]?.rows ?? table.firstElementChild?.children;
+  const method = rows?.[2]?.children[2]?.textContent?.trim().toLowerCase();
+  return (
+    (rows?.length ?? 0) >= 4 &&
+    Boolean(rows?.[2]?.children[0]?.textContent?.trim()) &&
+    Boolean(rows?.[3]?.children[0]?.textContent?.trim()) &&
+    (method === "points" || method === "mixed" || method === "percent")
+  );
+}
 
-  const tableGroups = [];
-  const tableGroup = [];
-
-  for (const node of elements) {
-    if (node.nodeName === "TABLE") {
-      tableGroup.push(node as HTMLTableElement);
-
-      if ((node as HTMLElement).nextElementSibling?.tagName === "BR") {
-        tableGroups.push(tableGroup.splice(0));
-      }
+export function extractTableGroups(doc: Document): HTMLTableElement[][] {
+  const tables = Array.from(doc.body.querySelectorAll("table")).filter(
+    (table) => !table.querySelector("table"),
+  ) as HTMLTableElement[];
+  const groups: HTMLTableElement[][] = [];
+  for (const table of tables) {
+    if (isClassHeader(table)) {
+      groups.push([table]);
+    } else if (groups.length) {
+      groups[groups.length - 1].push(table);
     }
   }
-
-  if (tableGroup.length > 0) tableGroups.push(tableGroup);
-
-  if (tableGroups.length === 0) {
+  if (!groups.length) {
     throw new Error("The page is not a FACTS grade progress report.");
   }
-
-  return tableGroups;
+  if (groups.some((group) => group.length % 2 === 0)) {
+    throw new Error("FACTS_REPORT_STRUCTURE_INVALID");
+  }
+  return groups;
 }

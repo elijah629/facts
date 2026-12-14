@@ -7,8 +7,8 @@ test("rank returns only the viewer's same-cohort rank and percentile", async () 
   const db = new PGlite();
   const now = new Date("2026-11-20T00:00:00Z");
   const dialect = new PgDialect();
-  async function rank(userId: string) {
-    const { sql, params } = dialect.sqlToQuery(schoolRankQuery(userId, now));
+  async function rank(userId: string, scope: "school" | "grade" = "school") {
+    const { sql, params } = dialect.sqlToQuery(schoolRankQuery(userId, now, scope));
     return (await db.query(sql, params)).rows;
   }
   try {
@@ -19,22 +19,26 @@ test("rank returns only the viewer's same-cohort rank and percentile", async () 
         rank_cohort text,
         rank_student_key text,
         rank_gpa integer,
+        current_state jsonb,
         last_successful_fetch_at timestamptz
       );
       insert into gradebook_streams select 'user-' || i, 'user-' || i from generate_series(1, 10) i;
       insert into gradebook_heads
-        select 'user-' || i, 'same-school-term', 'student-' || i, least(i, 9) * 400, '2026-11-19'
+        select 'user-' || i, '["weighted-v1","gmhs-ca",2026,2027,"q2"]', 'student-' || i, least(i, 9) * 400, '{"classes":{"eng":{"displayName":"English 10"}}}'::jsonb, '2026-11-19'
         from generate_series(1, 10) i;
       insert into gradebook_streams values ('other', 'other'), ('old', 'old'), ('copy', 'copy'), ('other-term', 'other-term');
       insert into gradebook_heads values
-        ('other', 'other-school-term', 'other', 4300, '2026-11-19'),
-        ('old', 'same-school-term', 'old', 4300, '2026-09-01'),
-        ('copy', 'same-school-term', 'student-1', 400, '2026-11-19'),
-        ('other-term', 'other-term', 'other-term', 4300, '2026-11-19');
+        ('other', '["weighted-v1","other",2026,2027,"q2"]', 'other', 4300, null, '2026-11-19'),
+        ('old', '["weighted-v1","gmhs-ca",2026,2027,"q2"]', 'old', 4300, null, '2026-09-01'),
+        ('copy', '["weighted-v1","gmhs-ca",2026,2027,"q2"]', 'student-1', 400, '{"classes":{"eng":{"displayName":"English 10"}}}'::jsonb, '2026-11-19'),
+        ('other-term', 'other-term', 'other-term', 4300, null, '2026-11-19');
     `);
     expect(await rank("user-8")).toEqual([
       { rank: 3, total: 10, percentile: 78 },
     ]);
+    expect(await rank("user-8", "grade")).toEqual(await rank("user-8"));
+    await db.exec(`update gradebook_heads set current_state = '{"classes":{"eng":{"displayName":"English 12"}}}' where stream_id = 'user-10'`);
+    expect(await rank("user-8", "grade")).toEqual([]);
     expect(await rank("user-9")).toEqual([
       { rank: 1, total: 10, percentile: 94 },
     ]);
@@ -64,10 +68,13 @@ test("only the verified FACTS school hostname can define the cohort", async () =
     "base64",
   );
   try {
-    const report = reportProjection(state());
+    const base = reportProjection(state());
+    const report = { ...base, classes: Array.from({ length: 7 }, (_, i) => ({ ...base.classes[0], fullName: `Course ${i}` })) };
+    expect(schoolRankProjection(base, valid).rankGpa).toBeNull();
     const first = schoolRankProjection(report, valid);
-    expect(first.rankCohort).toBe('["gmhs-ca",2026,2027,"1"]');
+    expect(first.rankCohort).toBe('["weighted-v1","gmhs-ca",2026,2027,"1"]');
     expect(first.rankGpa).toBe(3300);
+    expect(schoolRankProjection({ ...report, classes: report.classes.map((c) => ({ ...c, displayName: "Chemistry (H)" })) }, valid).rankGpa).toBe(4300);
     expect(first.rankStudentKey).toBe(
       schoolRankProjection({ ...report, for: " STUDENT " }, valid)
         .rankStudentKey,
