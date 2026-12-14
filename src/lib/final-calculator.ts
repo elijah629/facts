@@ -10,8 +10,10 @@ export const FINAL_SEARCH_MAX = 200;
 
 export type FinalProjectionOptions = {
   finalPercent: number;
-  finalPossiblePoints: number;
-  finalSectionIndex: number;
+  finalPossiblePoints?: number;
+  finalSectionIndex?: number;
+  /** Fraction of the overall course grade, independent of grading method. */
+  finalWeight?: number;
   replaceSectionIndex?: number;
 };
 
@@ -133,12 +135,31 @@ export function gradeWithFinal(
     finalPercent,
     finalPossiblePoints,
     finalSectionIndex,
+    finalWeight,
     replaceSectionIndex,
   } = options;
 
+  if (!Number.isFinite(finalPercent) || finalPercent < 0) {
+    return null;
+  }
+
+  if (finalWeight !== undefined) {
+    if (!Number.isFinite(finalWeight) || finalWeight <= 0 || finalWeight > 1) {
+      return null;
+    }
+    if (finalWeight === 1) return finalPercent;
+
+    const courseworkGrade = classGrade(
+      replaceLowestScore(cls, replaceSectionIndex, finalPercent),
+    );
+    return Number.isFinite(courseworkGrade)
+      ? courseworkGrade * (1 - finalWeight) + finalPercent * finalWeight
+      : null;
+  }
+
   if (
-    !Number.isFinite(finalPercent) ||
-    finalPercent < 0 ||
+    finalPossiblePoints === undefined ||
+    finalSectionIndex === undefined ||
     !Number.isFinite(finalPossiblePoints) ||
     finalPossiblePoints <= 0 ||
     !cls.sections[finalSectionIndex]
