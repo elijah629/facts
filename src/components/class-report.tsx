@@ -2,8 +2,11 @@
 
 import { Calculator, User } from "lucide-react";
 import Link from "next/link";
+import { useState } from "react";
 import { classGrade } from "@/lib/grades";
+import { classGradeWithoutAssignments } from "@/lib/grades/what-if";
 import { useReport } from "@/lib/report/store";
+import type { Class } from "@/types/report";
 import { GradeChange, GradeMark } from "./grade-mark";
 import { GradingMethodHelp } from "./grading-method-help";
 import { SectionDisplay } from "./section-display";
@@ -13,6 +16,10 @@ export function ClassReport({ index }: { index: number }) {
   const report = useReport((x) => x.report);
   const loading = useReport((x) => x.loading);
   const changes = useReport((x) => x.classChanges);
+  const [scenario, setScenario] = useState<{
+    cls: Class;
+    hidden: ReadonlySet<string>;
+  }>();
 
   if (!report) {
     return loading
@@ -27,6 +34,19 @@ export function ClassReport({ index }: { index: number }) {
   }
 
   const percentage = classGrade(cls);
+  const hidden = scenario?.cls === cls ? scenario.hidden : undefined;
+  const count = hidden?.size ?? 0;
+  const preview =
+    count && hidden ? classGradeWithoutAssignments(cls, hidden) : null;
+
+  function toggle(sectionIndex: number, sourceIndex: number) {
+    const key = `${sectionIndex}:${sourceIndex}`;
+    setScenario((previous) => {
+      const next = new Set(previous?.cls === cls ? previous.hidden : undefined);
+      if (!next.delete(key)) next.add(key);
+      return { cls, hidden: next };
+    });
+  }
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-5">
@@ -59,13 +79,39 @@ export function ClassReport({ index }: { index: number }) {
             </Link>
           </Button>
         </div>
+        <div aria-live="polite">
+          {count > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/45 p-3">
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="font-medium">What-if grade</span>
+                <GradeMark percentage={preview} compact />
+                <span className="text-muted-foreground">
+                  {count} {count === 1 ? "assignment" : "assignments"} hidden
+                </span>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setScenario(undefined)}
+              >
+                Reset
+              </Button>
+            </div>
+          )}
+        </div>
       </header>
       <div className="flex flex-col gap-4">
-        {cls.sections.map((x) => (
+        {cls.sections.map((x, sectionIndex) => (
           <SectionDisplay
             key={`${x.name}-${x.description ?? ""}-${x.weight ?? "points"}`}
             section={x}
             cls={cls}
+            preview={preview}
+            isHidden={(sourceIndex) =>
+              hidden?.has(`${sectionIndex}:${sourceIndex}`) ?? false
+            }
+            onToggle={(sourceIndex) => toggle(sectionIndex, sourceIndex)}
           />
         ))}
       </div>

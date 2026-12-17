@@ -19,9 +19,15 @@ import type { Class, Section } from "@/types/report";
 export function SectionDisplay({
   section,
   cls,
+  preview,
+  isHidden,
+  onToggle,
 }: {
   section: Section;
   cls: Class;
+  preview: number | null;
+  isHidden: (sourceIndex: number) => boolean;
+  onToggle: (sourceIndex: number) => void;
 }) {
   const points = sectionGradePoints(section);
   const classPoints = cls.sections.reduce(
@@ -101,6 +107,9 @@ export function SectionDisplay({
                 <AssignmentRow
                   assignment={assignment}
                   gradingMethod={cls.gradingMethod}
+                  hidden={isHidden(assignment.sourceIndex)}
+                  preview={preview}
+                  onToggle={() => onToggle(assignment.sourceIndex)}
                 />
               </li>
             ))}

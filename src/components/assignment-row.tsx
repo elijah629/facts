@@ -1,7 +1,9 @@
 import { ChevronDown } from "lucide-react";
+import { formatGrade } from "@/lib/grades/display";
 import type { Assignment, Class } from "@/types/report";
 import { GradePercentage } from "./grade-mark";
 import { Badge } from "./ui/badge";
+import { Button } from "./ui/button";
 
 const dateFormat = new Intl.DateTimeFormat("en-US", {
   month: "short",
@@ -45,9 +47,15 @@ function AssignmentGrade({
 export function AssignmentRow({
   assignment,
   gradingMethod,
+  hidden,
+  preview,
+  onToggle,
 }: {
   assignment: Assignment;
   gradingMethod: Class["gradingMethod"];
+  hidden: boolean;
+  preview: number | null;
+  onToggle: () => void;
 }) {
   const due = new Date(assignment.due);
   const dueLabel = Number.isNaN(due.getTime()) ? "" : dateFormat.format(due);
@@ -59,12 +67,14 @@ export function AssignmentRow({
   const hasDetails =
     Boolean(assignment.description?.trim() || assignment.note?.trim()) ||
     adjustments.some(([, value]) => value !== undefined);
+  const canHide = assignment.status !== "excuse";
   const row = (
     <>
       <div className="min-w-0 space-y-1">
         <p className="wrap-break-word text-sm leading-snug font-medium sm:text-base">
           {assignment.name}
         </p>
+        {hidden && <Badge variant="secondary">Hidden in preview</Badge>}
         {dueLabel && (
           <p className="text-xs text-muted-foreground">Due {dueLabel}</p>
         )}
@@ -73,7 +83,7 @@ export function AssignmentRow({
     </>
   );
 
-  if (!hasDetails)
+  if (!hasDetails && !canHide)
     return (
       <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3.5 pr-8">
         {row}
@@ -90,6 +100,28 @@ export function AssignmentRow({
         />
       </summary>
       <div className="mb-3 space-y-3 rounded-lg bg-muted/50 p-3 text-sm sm:p-4">
+        {canHide && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onToggle}
+            >
+              {hidden ? "Restore" : "Hide"}
+              <span className="sr-only">
+                {" "}
+                {assignment.name} {hidden ? "to" : "from"} the grade preview
+              </span>
+            </Button>
+            {hidden && (
+              <span className="text-muted-foreground">
+                What-if grade:{" "}
+                {Number.isFinite(preview) ? formatGrade(preview) : "Ungraded"}
+              </span>
+            )}
+          </div>
+        )}
         {assignment.description?.trim() && (
           <p className="wrap-break-word whitespace-pre-wrap">
             {assignment.description}
