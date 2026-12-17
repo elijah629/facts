@@ -1,5 +1,5 @@
 import { ChevronDown } from "lucide-react";
-import { formatGrade } from "@/lib/grades/display";
+import type { WhatIfAssignment } from "@/lib/grades/what-if";
 import type { Assignment, Class } from "@/types/report";
 import { GradePercentage } from "./grade-mark";
 import { Badge } from "./ui/badge";
@@ -47,14 +47,10 @@ function AssignmentGrade({
 export function AssignmentRow({
   assignment,
   gradingMethod,
-  hidden,
-  preview,
   onToggle,
 }: {
-  assignment: Assignment;
+  assignment: WhatIfAssignment;
   gradingMethod: Class["gradingMethod"];
-  hidden: boolean;
-  preview: number | null;
   onToggle: () => void;
 }) {
   const due = new Date(assignment.due);
@@ -67,6 +63,7 @@ export function AssignmentRow({
   const hasDetails =
     Boolean(assignment.description?.trim() || assignment.note?.trim()) ||
     adjustments.some(([, value]) => value !== undefined);
+  const hidden = assignment.ignore;
   const canHide = assignment.status !== "excuse";
   const row = (
     <>
@@ -114,12 +111,6 @@ export function AssignmentRow({
                 {assignment.name} {hidden ? "to" : "from"} the grade preview
               </span>
             </Button>
-            {hidden && (
-              <span className="text-muted-foreground">
-                What-if grade:{" "}
-                {Number.isFinite(preview) ? formatGrade(preview) : "Ungraded"}
-              </span>
-            )}
           </div>
         )}
         {assignment.description?.trim() && (

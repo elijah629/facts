@@ -3,8 +3,14 @@
 import { Calculator, User } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
-import { classGrade } from "@/lib/grades";
-import { classGradeWithoutAssignments } from "@/lib/grades/what-if";
+import { classGrade, sectionGradePoints } from "@/lib/grades";
+import { formatGrade } from "@/lib/grades/display";
+import {
+  gradebookWhatIf,
+  readWhatIfSession,
+  whatIfAssignmentKey,
+  writeWhatIfSession,
+} from "@/lib/grades/what-if";
 import { useReport } from "@/lib/report/store";
 import type { Class } from "@/types/report";
 import { GradeChange, GradeMark } from "./grade-mark";
@@ -16,10 +22,6 @@ export function ClassReport({ index }: { index: number }) {
   const report = useReport((x) => x.report);
   const loading = useReport((x) => x.loading);
   const changes = useReport((x) => x.classChanges);
-  const [scenario, setScenario] = useState<{
-    cls: Class;
-    hidden: ReadonlySet<string>;
-  }>();
 
   if (!report) {
     return loading
@@ -33,19 +35,42 @@ export function ClassReport({ index }: { index: number }) {
     return "Class not found";
   }
 
-  const percentage = classGrade(cls);
-  const hidden = scenario?.cls === cls ? scenario.hidden : undefined;
-  const count = hidden?.size ?? 0;
-  const preview =
-    count && hidden ? classGradeWithoutAssignments(cls, hidden) : null;
+  const sessionKey = `facts:grade-preview:v1:${JSON.stringify([
+    report.for,
+    report.yearRange,
+    report.term,
+    cls.fullName,
+  ])}`;
+  return (
+    <ClassReportView
+      key={sessionKey}
+      sessionKey={sessionKey}
+      cls={cls}
+      change={changes[cls.fullName]}
+    />
+  );
+}
 
-  function toggle(sectionIndex: number, sourceIndex: number) {
-    const key = `${sectionIndex}:${sourceIndex}`;
-    setScenario((previous) => {
-      const next = new Set(previous?.cls === cls ? previous.hidden : undefined);
-      if (!next.delete(key)) next.add(key);
-      return { cls, hidden: next };
-    });
+function ClassReportView({
+  sessionKey,
+  cls,
+  change,
+}: {
+  sessionKey: string;
+  cls: Class;
+  change?: number;
+}) {
+  const [hidden, setHidden] = useState(() => readWhatIfSession(sessionKey));
+  const { sections, counted, count } = gradebookWhatIf(cls, hidden);
+  const percentage = classGrade(counted);
+  const possiblePoints = counted.sections.reduce(
+    (sum, section) => sum + sectionGradePoints(section).possiblePoints,
+    0,
+  );
+
+  function updateHidden(next: ReadonlySet<string>) {
+    setHidden(next);
+    writeWhatIfSession(sessionKey, next);
   }
 
   return (
@@ -55,10 +80,12 @@ export function ClassReport({ index }: { index: number }) {
           <h1 className="min-w-0 wrap-break-word text-2xl font-bold tracking-tight sm:text-3xl">
             {cls.displayName}
           </h1>
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="sr-only">Current grade</span>
+          <div className="flex flex-wrap items-center gap-2" aria-live="polite">
+            <span className="sr-only">
+              {count ? "What-if grade" : "Current grade"}
+            </span>
             <GradeMark percentage={percentage} />
-            <GradeChange value={changes[cls.fullName]} />
+            {!count && <GradeChange value={change} />}
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -84,7 +111,9 @@ export function ClassReport({ index }: { index: number }) {
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/45 p-3">
               <div className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="font-medium">What-if grade</span>
-                <GradeMark percentage={preview} compact />
+                <span className="text-muted-foreground">
+                  Recorded grade: {formatGrade(classGrade(cls))}
+                </span>
                 <span className="text-muted-foreground">
                   {count} {count === 1 ? "assignment" : "assignments"} hidden
                 </span>
@@ -93,7 +122,7 @@ export function ClassReport({ index }: { index: number }) {
                 type="button"
                 size="sm"
                 variant="outline"
-                onClick={() => setScenario(undefined)}
+                onClick={() => updateHidden(new Set())}
               >
                 Reset
               </Button>
@@ -102,16 +131,19 @@ export function ClassReport({ index }: { index: number }) {
         </div>
       </header>
       <div className="flex flex-col gap-4">
-        {cls.sections.map((x, sectionIndex) => (
+        {sections.map((section, sectionIndex) => (
           <SectionDisplay
-            key={`${x.name}-${x.description ?? ""}-${x.weight ?? "points"}`}
-            section={x}
-            cls={cls}
-            preview={preview}
-            isHidden={(sourceIndex) =>
-              hidden?.has(`${sectionIndex}:${sourceIndex}`) ?? false
-            }
-            onToggle={(sourceIndex) => toggle(sectionIndex, sourceIndex)}
+            key={`${section.name}-${section.description ?? ""}-${section.weight ?? "points"}`}
+            section={counted.sections[sectionIndex]}
+            assignments={section.assignments}
+            cls={counted}
+            classPossiblePoints={possiblePoints}
+            onToggle={(assignment) => {
+              const key = whatIfAssignmentKey(section, assignment);
+              const next = new Set(hidden);
+              if (!next.delete(key)) next.add(key);
+              updateHidden(next);
+            }}
           />
         ))}
       </div>

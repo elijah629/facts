@@ -13,34 +13,24 @@ import {
   sectionGradeWeighted,
 } from "@/lib/grades";
 import { formatGrade } from "@/lib/grades/display";
+import type { WhatIfAssignment } from "@/lib/grades/what-if";
 import { roundTo } from "@/lib/utils";
 import type { Class, Section } from "@/types/report";
 
 export function SectionDisplay({
   section,
+  assignments,
   cls,
-  preview,
-  isHidden,
+  classPossiblePoints,
   onToggle,
 }: {
   section: Section;
+  assignments: WhatIfAssignment[];
   cls: Class;
-  preview: number | null;
-  isHidden: (sourceIndex: number) => boolean;
-  onToggle: (sourceIndex: number) => void;
+  classPossiblePoints: number;
+  onToggle: (assignment: WhatIfAssignment) => void;
 }) {
   const points = sectionGradePoints(section);
-  const classPoints = cls.sections.reduce(
-    (totals, currentSection) => {
-      const current = sectionGradePoints(currentSection);
-
-      return {
-        possiblePoints: totals.possiblePoints + current.possiblePoints,
-        totalPoints: totals.totalPoints + current.totalPoints,
-      };
-    },
-    { possiblePoints: 0, totalPoints: 0 },
-  );
   const percentage =
     cls.gradingMethod === "points"
       ? points.possiblePoints > 0
@@ -50,8 +40,10 @@ export function SectionDisplay({
         ? sectionGradeWeighted(section, cls.roundingPrecision)
         : sectionGradeUnweighted(section);
   const classShare =
-    cls.gradingMethod === "points" && classPoints.possiblePoints > 0
-      ? points.possiblePoints / classPoints.possiblePoints
+    cls.gradingMethod === "points"
+      ? classPossiblePoints > 0
+        ? points.possiblePoints / classPossiblePoints
+        : undefined
       : section.weight;
 
   return (
@@ -98,18 +90,16 @@ export function SectionDisplay({
         </dl>
       </CardHeader>
       <CardContent className="px-4 sm:px-6">
-        {section.assignments.length === 0 ? (
+        {assignments.length === 0 ? (
           <p className="text-sm text-muted-foreground">No assignments yet.</p>
         ) : (
           <ul className="divide-y border-t">
-            {section.assignments.map((assignment) => (
+            {assignments.map((assignment) => (
               <li key={assignment.sourceIndex}>
                 <AssignmentRow
                   assignment={assignment}
                   gradingMethod={cls.gradingMethod}
-                  hidden={isHidden(assignment.sourceIndex)}
-                  preview={preview}
-                  onToggle={() => onToggle(assignment.sourceIndex)}
+                  onToggle={() => onToggle(assignment)}
                 />
               </li>
             ))}
